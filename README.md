@@ -43,6 +43,7 @@ On Semi-Automatic, weapons ask before they fire. Every menu shows how long a rel
 - Sea Power 0.9.0 or later. Built and tested against the code of 0.9.3.
 - [BepInEx 5](https://github.com/BepInEx/BepInEx)
 - Anchor Chain or R.A.T.S. Keel, which load code mods
+- Alternate Game Interface (Not strictly required but does add settings in game for changing the panel look and turning sound effects on/off)
 
 ## Installation
 
@@ -70,10 +71,13 @@ Drag the bars between the parts of the window to resize them. The look (standard
 
 - In some launchers the game doesn't record which missile sits in which cell. The mod assigns them itself, so after loading a save the empty cells shown are a guess. The totals are right.
 - The game only lets a torpedo attack other torpedoes if its file has `Antitorpedo=True`.
+- Some launchers may not show, I tested most vanilla ships and popular modded ones but I can not be exhaustive. Please report any issues here or on the Steam Workshop page.
 
 ## Reporting a problem
 
 Open an issue with the ship's name, the mods you use, what happened, and `BepInEx\LogOutput.log`. The log can contain folder paths with your Windows user name, so check it first.
+
+If the error is a missing launcher or is ship/system specific please include the ship name and mod.
 
 ## Building
 
