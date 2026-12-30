@@ -90,3 +90,9 @@ The pictures and sounds are drawn by `tools/make_assets.py`, which needs Python 
 ## Notes
 
 This is an unofficial mod, not made or endorsed by the developers of Sea Power.
+
+## License
+
+Copyright (C) 2026 alps404
+
+Licensed under the [GNU General Public License v3.0](LICENSE). You may use, change and share the mod, but a version you share must come with its source code under the same license. There is no warranty.
