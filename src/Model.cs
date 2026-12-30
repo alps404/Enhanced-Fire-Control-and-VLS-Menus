@@ -499,7 +499,7 @@ namespace VlsCellMenu
         private static string TypeName(WeaponSystemLauncher l)
         {
             string n = l.DisplayName?.Value;
-            return !string.IsNullOrEmpty(n) ? n : !string.IsNullOrEmpty(l._systemName) ? l._systemName : "VLS";
+            return Ciws.Readable(!string.IsNullOrEmpty(n) ? n : !string.IsNullOrEmpty(l._systemName) ? l._systemName : "VLS");
         }
 
         private Vector2 Local(Tube t)

@@ -46,7 +46,7 @@ On Semi-Automatic, weapons ask before they fire. Every menu shows how long a rel
 
 ## Installation
 
-1. Download `Enhanced-Fire-Control-and-VLS-Menus-0.15.1.zip` from the Releases page.
+1. Download `Enhanced-Fire-Control-and-VLS-Menus-0.15.2.zip` from the Releases page.
 2. Unzip it into `Sea Power\Sea Power_Data\StreamingAssets\user`, so that you have `user\VLS Cell Menu\VlsCellMenu.dll`.
 3. Tick **Enhanced Fire Control and VLS Menus** in the game's Mods menu and restart the game.
 

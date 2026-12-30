@@ -31,6 +31,7 @@ namespace VlsCellMenu
             public Border Box, Lamp;
             public TextBlock Left, State;
             public Button2 Go, Lid;
+            public int Room;
             public readonly List<(Border box, TextBlock text)> Lids = new List<(Border, TextBlock)>();      // Nulka cells
             public readonly List<Border> Rounds = new List<Border>();
         }
@@ -90,7 +91,7 @@ namespace VlsCellMenu
         }
 
         private const float W = 250;
-        private const int Shown = 24;
+        private const int Shown = 60;
 
         // ---- Nulka ----
 
@@ -186,10 +187,11 @@ namespace VlsCellMenu
             return c;
         }
 
-        /// <summary>The launcher from above: one tube for each salvo it holds.</summary>
+        /// <summary>The launcher from above: one tube for each salvo it holds, as far as they can be told apart.</summary>
         private static void DrawTubes(Canvas picture, Card c, WeaponSystem w)
         {
-            int room = Math.Max(1, Math.Min(Shown, Room(w)));
+            c.Room = Math.Max(1, Room(w));
+            int room = Math.Min(Shown, c.Room);
             List<UnityEngine.Vector2> at = Face.Fit(Enumerable.Repeat(UnityEngine.Vector2.zero, room).ToList(), W - 24, 58, 26, out float size);
             float x0 = at.Min(p => p.x) - size / 2 - 5, x1 = at.Max(p => p.x) + size / 2 + 5, y0 = at.Min(p => p.y) - size / 2 - 5, y1 = at.Max(p => p.y) + size / 2 + 5;
             VlsPanel.At(picture, new Border { Width = x1 - x0, Height = y1 - y0, Background = Ui.Hull, BorderBrush = Ui.Dim, BorderThickness = new Thickness(1.5f), CornerRadius = new CornerRadius(4) }, 12 + x0, 8 + y0);
@@ -200,6 +202,13 @@ namespace VlsCellMenu
                 VlsPanel.At(picture, b, 12 + p.x - d / 2, 8 + p.y - d / 2);
                 c.Rounds.Add(b);
             }
+        }
+
+        /// <summary>How many of the circles are full. Where there are more rounds than circles, the first shot already empties one.</summary>
+        internal static int Lit(int rounds, int room, int circles)
+        {
+            if (rounds <= 0) return 0;
+            return room <= circles ? Math.Min(rounds, circles) : Math.Max(1, Math.Min(circles, rounds * circles / room));
         }
 
         private static int Room(WeaponSystem w)
@@ -240,7 +249,12 @@ namespace VlsCellMenu
             foreach (Card c in _cards)
             {
                 int left = Loaded(c.W), stored = c.W._vwp._associatedMagazine == null ? 0 : c.W._vwp._associatedMagazine._ammunitionList.Sum(a => a._ap._magazineAmmoCount);
-                for (int i = 0; i < c.Rounds.Count; i++) if (c.Lids.Count == 0) c.Rounds[i].Background = i < left ? Ui.Green : Ui.Empty;
+                if (c.Lids.Count == 0)
+                {
+                    // amber: being loaded from the magazine now
+                    int full = Lit(left, c.Room, c.Rounds.Count), coming = c.W._isReloading ? Lit(left + stored, c.Room, c.Rounds.Count) : 0;
+                    for (int i = 0; i < c.Rounds.Count; i++) c.Rounds[i].Background = i < full ? Ui.Green : i < coming ? Ui.Amber : Ui.Empty;
+                }
                 c.Left.Text = left + " ready" + (stored > 0 ? ", " + stored + " in the magazine" : "");
                 var q = c.W as WeaponSystemChaff;
                 bool isNulka = q != null && _decoys.Nulka.Contains(q), asks = q == null ? noise : isNulka ? nulka : chaff;

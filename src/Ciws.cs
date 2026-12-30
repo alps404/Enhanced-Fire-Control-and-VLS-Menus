@@ -137,7 +137,16 @@ namespace VlsCellMenu
         public static string Name(WeaponSystem w)
         {
             string n = w.DisplayName?.Value;
-            return !string.IsNullOrEmpty(n) ? n : w._systemName ?? "";
+            return Readable(!string.IsNullOrEmpty(n) ? n : w._systemName ?? "");
+        }
+
+        /// <summary>Some mods give a launcher no name, and the game then shows its ID: "eu_Mk_36_SRBOC" becomes "Mk 36 SRBOC".</summary>
+        public static string Readable(string name)
+        {
+            if (name.IndexOf('_') < 0 || name.IndexOf(' ') >= 0) return name;
+            string s = System.Text.RegularExpressions.Regex.Replace(name, "^[a-z]{2,8}_(?=.)", "").Replace('_', ' ').Trim();
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"\b[a-z]+\d+\b", m => m.Value.ToUpperInvariant());
+            return s == "" ? name : char.ToUpperInvariant(s[0]) + s.Substring(1);
         }
 
         /// <summary>Where on the ship: "Aft port".</summary>

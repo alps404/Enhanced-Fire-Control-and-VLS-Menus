@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.2
+- Chaff launchers draw every round, so each shot empties a circle. Before, only 24 were drawn and the picture stayed full. Rounds being loaded from the magazine are amber.
+- Launchers whose mod gives them no name show a readable one, such as "Mk 36 SRBOC MK 216" instead of "eu_Mk_36_SRBOC_MK_216".
+
 ## 0.15.1
 - The mod is now called Enhanced Fire Control and VLS Menus. Its folder, DLL and settings file keep the old name, so updates and settings carry over.
 
