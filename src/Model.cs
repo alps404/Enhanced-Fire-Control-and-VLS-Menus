@@ -21,7 +21,11 @@ namespace VlsCellMenu
         public Vector2 Pos;
 
         /// <summary>Some launchers have no lids that move: such a tube is always ready to fire.</summary>
-        public bool HasHatch { get { return C._openAnimation != null && !OnDeck; } }
+        public bool HasHatch { get { return (C._openAnimation != null || ByLauncher) && !OnDeck; } }
+        /// <summary>One hatch over the whole launcher, as on the payload tubes of the Virginia class and the converted Ohio class. The files make it part of the launcher, not of its containers.</summary>
+        public bool ByLauncher;
+        /// <summary>The tube that stands for all under one hatch.</summary>
+        public Tube Key { get { return ByLauncher ? Cell.Tubes[0] : Slots[0]; } }
         /// <summary>Not a VLS: the launcher trains, loads and opens its doors by itself, so none of that is shown.</summary>
         public bool OnDeck;
 
@@ -69,7 +73,7 @@ namespace VlsCellMenu
         public void Split(int n)
         {
             Slots = new List<Tube> { this };
-            for (int i = 1; i < n; i++) Slots.Add(new Tube { L = L, C = C, Index = Index, Cell = Cell, Slots = Slots, Slot = i, Pos = Pos, OnDeck = OnDeck });
+            for (int i = 1; i < n; i++) Slots.Add(new Tube { L = L, C = C, Index = Index, Cell = Cell, Slots = Slots, Slot = i, Pos = Pos, OnDeck = OnDeck, ByLauncher = ByLauncher });
         }
     }
 
@@ -82,6 +86,10 @@ namespace VlsCellMenu
         public string Label = "";    // 3B: third cell of the second launcher
         public string System = "", Type = "";   // the launcher's name in the files, and as shown
         public int Depth = 1;        // rounds under the hatch when full
+        public Cover Lid;              // on submarines: the hatch as the model has it
+        public GameObject Own;         // the hatch itself, where the files name its outer covers first
+        public readonly List<Shield> Shields = new List<Shield>();      // outer covers over the hatch, on some submarines
+        public Cell Under;             // the cell that stands for all that are flooded together with this one
     }
 
     /// <summary>
@@ -366,22 +374,25 @@ namespace VlsCellMenu
             foreach (WeaponSystem w in Unit._obp._weaponSystems) if (IsVls(w)) Launchers.Add((WeaponSystemLauncher)w);
             if (Launchers.Count == 0) return;
 
-            var byLid = new Dictionary<GameObject, Cell>();
+            var byLid = new Dictionary<object, Cell>();
             for (int m = 0; m < Launchers.Count; m++)
             {
                 WeaponSystemLauncher l = Launchers[m];
                 int number = 0;
+                bool whole = Unit is Submarine && SubTubes.SystemDoor(l) != null && l._containers.All(c => c._openAnimation == null);
                 for (int i = 0; i < l._containers.Count; i++)
                 {
                     WeaponContainer c = l._containers[i];
-                    GameObject lid = c._hatches.Count > 0 ? c._hatches[0] : null;
+                    // on the Charlie class the first hatch in the files is an outer cover, and neighbours share it
+                    GameObject own = Unit is Submarine && !whole ? Covers.OwnHatch(l, c, out _) : null;
+                    object lid = whole ? (object)l : own != null ? own : c._hatches.Count > 0 && c._hatches[0] != null ? c._hatches[0] : null;
                     if (lid == null || !byLid.TryGetValue(lid, out Cell cell))
                     {
-                        cell = new Cell { Module = m + 1, Number = ++number };
+                        cell = new Cell { Module = m + 1, Number = ++number, Own = own };
                         Cells.Add(cell);
                         if (lid != null) byLid[lid] = cell;
                     }
-                    var t = new Tube { L = l, C = c, Index = i, Cell = cell, Number = cell.Tubes.Count + 1 };
+                    var t = new Tube { L = l, C = c, Index = i, Cell = cell, Number = cell.Tubes.Count + 1, ByLauncher = whole };
                     cell.Tubes.Add(t);
                     Tubes.Add(t);
                     ByContainer[c] = t;
@@ -404,7 +415,9 @@ namespace VlsCellMenu
             foreach (Tube t in Tubes.Where(t => t.Slots == null)) 
             {
                 int n = Math.Max(t.C._weapons.Count, t.C._loadedAmmunition?._ap == null ? 0 : t.C._attachmentPositions.Count * t.C.SlotDensity(t.C._loadedAmmunition._ap));
-                t.Split(n >= 2 && n <= 4 ? n : 1);
+                t.Split(n >= 2 && n <= (Unit is Submarine ? 8 : 4) ? n : 1);
+                if (Unit is Submarine && t.Slots.Count > 1 && t.C._attachmentPositions.Count == t.Slots.Count && t.C._gunObject != null)
+                    foreach (Tube s in t.Slots) { Vector3 p = Unit.transform.InverseTransformPoint(t.C._gunObject.transform.TransformPoint(t.C._attachmentPositions[s.Slot])); s.Pos = new Vector2(p.x, p.z); }
             }
             foreach (Cell c in Cells)
             {
@@ -424,7 +437,9 @@ namespace VlsCellMenu
                 c.System = l._systemName ?? "";
                 c.Type = TypeName(l);
                 c.Depth = Depth(c);
+                if (Unit is Submarine) c.Lid = Cover.Of(c, Unit.transform);
             }
+            if (Unit is Submarine) Covers.Read(this);
             Plan = new Plan(Cells, Types);
             Hull = Measure();
         }
@@ -462,10 +477,21 @@ namespace VlsCellMenu
             var h = new Hull { Stern = -half, Bow = half, HalfBeam = Mathf.Max(half * 0.12f, reach) };
             try { FromMesh(h, half, reach); }
             catch (Exception e) { Plugin.Log.LogDebug("Hull of " + Unit.DisplayNameShort + " taken from its length: " + e.Message); }
+            if (Unit is Submarine) Boat(h, reach);
             float margin = half * 0.03f;
             h.Stern = Mathf.Min(h.Stern, Cells.Min(c => c.Pos.y) - margin);
             h.Bow = Mathf.Max(h.Bow, Cells.Max(c => c.Pos.y) + margin);
             return h;
+        }
+
+        private void Boat(Hull h, float reach)
+        {
+            try { h.Boat = Silhouette.Of(Unit, Unit._obp._length * 0.0148809375f); }
+            catch (Exception e) { Plugin.Log.LogDebug("Outline of " + Unit.DisplayNameShort + " not taken from its model: " + e.Message); }
+            if (h.Boat == null) h.Boat = Silhouette.Plain(h.Stern, h.Bow, Mathf.Max((h.Bow - h.Stern) * 0.05f, reach), Cells.Select(c => c.Pos.y));
+            h.Stern = h.Boat.Stern;
+            h.Bow = h.Boat.Bow;
+            h.HalfBeam = Mathf.Max(h.Boat.HalfBeam, reach);
         }
 
         private void FromMesh(Hull h, float half, float reach)

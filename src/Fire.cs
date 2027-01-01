@@ -60,13 +60,13 @@ namespace VlsCellMenu
         private static readonly HashSet<Tube> ByHand = new HashSet<Tube>();
         private static readonly Dictionary<ObjectBase, int> Shots = new Dictionary<ObjectBase, int>();
 
-        public static bool IsByHand(Tube t) { return ByHand.Contains(t.Slots[0]); }
+        public static bool IsByHand(Tube t) { return ByHand.Contains(t.Key); }
 
         public static void OpenByHand(IEnumerable<Tube> tubes, bool open)
         {
             foreach (Tube t in tubes.Where(t => t.HasHatch))
-                if (open) ByHand.Add(t.Slots[0]);
-                else if (ByHand.Remove(t.Slots[0])) Hatches.Shut(t, 0);
+                if (open) ByHand.Add(t.Key);
+                else if (ByHand.Remove(t.Key)) Hatches.Shut(t, 0);
         }
 
         /// <summary>Missiles that have left the player's VLS for this target.</summary>
@@ -75,7 +75,7 @@ namespace VlsCellMenu
         public static void Count(WeaponSystemLauncher l, WeaponContainer c, ObjectBase target)
         {
             if (target != null) Shots[target] = FiredAt(target) + 1;
-            foreach (Tube t in ByHand.Where(t => t.C == c).ToList()) ByHand.Remove(t);
+            foreach (Tube t in ByHand.Where(t => t.C == c || t.ByLauncher && t.L == l).ToList()) ByHand.Remove(t);
         }
 
         /// <summary>True while this mod asks the game whether a launcher is usable, so its own reservations do not count.</summary>
@@ -90,7 +90,7 @@ namespace VlsCellMenu
             if (o.Shots.Count == 0) return null;
             Queue.Add(o);
             // from now on the order looks after these hatches; what stood open stays open
-            foreach (Shot s in o.Shots) if (ByHand.Remove(s.T.Slots[0])) o.HatchesWanted = true;
+            foreach (Shot s in o.Shots) if (ByHand.Remove(s.T.Key)) o.HatchesWanted = true;
             return o;
         }
 
@@ -219,7 +219,7 @@ namespace VlsCellMenu
             foreach (Order o in Queue)
                 if (o.HatchesWanted)
                     foreach (Shot s in o.Shots)
-                        if (s.Pending && s.T.HasHatch) set.Add(s.T.Slots[0]);
+                        if (s.Pending && s.T.HasHatch) set.Add(s.T.Key);
             foreach (Tube t in ByHand) set.Add(t);
             return set;
         }
@@ -259,7 +259,7 @@ namespace VlsCellMenu
         private static void Watch(Shot s, double now)
         {
             WeaponSystemLauncher l = s.T.L;
-            if (l._executingEngageTask && l._takenEngageTask == s.Task) { s.Note = Gear.IsLoading(l, s.Ammo) && l.getLoadedAmmoCount(s.Ammo) == 0 ? "loading a tube" : Words(l); return; }
+            if (l._executingEngageTask && l._takenEngageTask == s.Task) { s.Note = (s.FromStock ? null : SubTubes.Waits(s.T)) ?? Turn(l) ?? (Gear.IsLoading(l, s.Ammo) && l.getLoadedAmmoCount(s.Ammo) == 0 ? "loading a tube" : Words(l)); return; }
             Active.Remove(l);          // the game broke the engagement off
             s.Task = null;
             s.State = ShotState.Ready;
@@ -275,7 +275,11 @@ namespace VlsCellMenu
             if (Active.ContainsKey(l)) { s.Note = "waiting for its launcher"; return; }
             if (s.FromStock ? Ship.Stock(l, s.Ammo) == 0 : s.T.Count(s.Ammo) == 0) { s.State = ShotState.Failed; s.Note = s.FromStock ? "none left" : o.Ship.IsDeck ? "tube is empty" : "cell is empty"; return; }
             if (!Suits(o.Ship, s.Ammo, o.Target)) { s.State = ShotState.Failed; s.Note = "cannot engage this target"; return; }
+            string tube = s.FromStock ? null : SubTubes.Waits(s.T);
+            if (tube != null) { s.Note = tube; s.NotBefore = now + 0.25; return; }
             if (l._isOffline) { s.Note = "launcher switched off"; return; }
+            string turn = Turn(l);
+            if (turn != null) { s.Note = turn; s.NotBefore = now + 0.25; return; }
             if (target != null && target._taskforce != unit._taskforce && target.GetMapVehicle(unit._taskforce) == null) { s.Note = "track lost"; s.NotBefore = now + 1; return; }
             if (l._executingEngageTask)
             {
@@ -288,6 +292,13 @@ namespace VlsCellMenu
             s.State = ShotState.Assigned;
             s.Note = "";
             Active[l] = s;
+        }
+
+        /// <summary>A submarine sends its missiles off one after the other: how long this launcher has to wait, or null.</summary>
+        private static string Turn(WeaponSystemLauncher l)
+        {
+            double left = Pace.Left(l);
+            return left > 0 ? "next launch in " + Reload.Clock(left) : null;
         }
 
         /// <summary>The launcher to take the round from: one that is free, best with such a round loaded, else an empty one, and rather not one whose loaded rounds are meant for another order.</summary>

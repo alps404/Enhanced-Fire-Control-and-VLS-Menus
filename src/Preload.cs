@@ -37,7 +37,7 @@ namespace VlsCellMenu
         private static bool StaysEmpty(WeaponSystem w)
         {
             return w is WeaponSystemLauncher && w._weaponType == WeaponSystem.WeaponType.Torpedo && w._vwp?._associatedMagazine != null && !w._vwp._hasPreloadedAmmunition && !w._vwp._perContainerReload
-                && w._vwp._loadingType != WeaponSystem.LoadingType.SpawnWhenNeeded;
+                && w._vwp._loadingType != WeaponSystem.LoadingType.SpawnWhenNeeded && !SubTubes.Claims(w);
         }
 
         /// <summary>Only when nothing has been taken out of the magazine yet: in a saved game a tube may be empty because it has fired.</summary>
@@ -66,7 +66,7 @@ namespace VlsCellMenu
         /// <summary>The game sends the torpedoes back below when the tubes have been idle for a moment. They stay.</summary>
         public static bool MayUnload(WeaponSystemLauncher l)
         {
-            if (!StaysEmpty(l) || l._state != WeaponSystemLauncher.State.Idle || l._baseObject == null || !l._baseObject.IsPlayerObject) return true;
+            if (!StaysEmpty(l) && !SubTubes.Manages(l) || l._state != WeaponSystemLauncher.State.Idle || l._baseObject == null || !l._baseObject.IsPlayerObject) return true;
             Down.SetValue(l, false);
             Asleep.SetValue(l, true);
             return false;

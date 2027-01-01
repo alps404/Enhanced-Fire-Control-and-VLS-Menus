@@ -27,12 +27,12 @@ namespace VlsCellMenu
         /// <summary>A mount with tubes that hold their torpedoes, and a magazine to change them from.</summary>
         public static bool Fits(WeaponSystem w)
         {
-            return w is WeaponSystemLauncher l && w._weaponType == WeaponSystem.WeaponType.Torpedo && w._vwp?._associatedMagazine != null && !w._vwp._perContainerReload && w._vwp._loadingType != WeaponSystem.LoadingType.SpawnWhenNeeded
+            return w is WeaponSystemLauncher l && w._weaponType == WeaponSystem.WeaponType.Torpedo && w._vwp?._associatedMagazine != null && !w._vwp._perContainerReload && w._vwp._loadingType != WeaponSystem.LoadingType.SpawnWhenNeeded && !SubTubes.Claims(w)
                 && l._containers != null && l._containers.Count > 0 && l._containers.All(c => c._attachmentPositions.Count > 0);
         }
 
         /// <summary>A tube of a submarine: it takes its torpedo from the magazine as it fires, so the type is only chosen.</summary>
-        public static bool OnlyChosen(WeaponSystemLauncher l) { return l._weaponType == WeaponSystem.WeaponType.Torpedo && l._vwp._associatedMagazine != null && !l._vwp._perContainerReload && l._vwp._loadingType == WeaponSystem.LoadingType.SpawnWhenNeeded; }
+        public static bool OnlyChosen(WeaponSystemLauncher l) { return l._weaponType == WeaponSystem.WeaponType.Torpedo && l._vwp._associatedMagazine != null && !l._vwp._perContainerReload && l._vwp._loadingType == WeaponSystem.LoadingType.SpawnWhenNeeded && !SubTubes.Claims(l); }
 
         private static bool IsMine(WeaponSystemLauncher l) { return Fits(l) && l._baseObject != null && l._baseObject.IsPlayerObject; }
 
@@ -124,7 +124,7 @@ namespace VlsCellMenu
 
         private static void Begin(WeaponSystemLauncher l, WeaponContainer c, int slot, string ammo, bool byPlayer) { Jobs.Add(new Job { L = l, C = c, Slot = slot, Ammo = ammo, Left = Each(l), ByPlayer = byPlayer }); }
 
-        private static void TakeOut(WeaponSystemLauncher l, WeaponContainer c, WeaponBase r)
+        internal static void TakeOut(WeaponSystemLauncher l, WeaponContainer c, WeaponBase r)
         {
             string ammo = r._ap._ammunitionFileName;
             c._weapons.Remove(r);
@@ -135,7 +135,7 @@ namespace VlsCellMenu
             l._ammunitionOnWeapon = other == null ? null : l._vwp._associatedMagazine.getAmmunitionByName(other._ap._ammunitionFileName);
         }
 
-        private static WeaponBase PutIn(WeaponSystemLauncher l, WeaponContainer c, int slot, string ammo)
+        internal static WeaponBase PutIn(WeaponSystemLauncher l, WeaponContainer c, int slot, string ammo)
         {
             WeaponMagazineSystem m = l._vwp._associatedMagazine;
             Ammunition a = m.getAmmunitionByName(ammo);

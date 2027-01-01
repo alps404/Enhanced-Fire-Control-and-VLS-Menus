@@ -7,7 +7,7 @@ namespace VlsCellMenu
     internal static class Ui
     {
         public static Brush White, Dim, Line, Hull, Card, Empty, Gray, Teal, Green, Amber, Red, ButtonBack, Dark, Selected, OnPanel;
-        public static readonly Brush Clear = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)), Bright = B(0xFFFFFF), Black = B(0x050606);
+        public static readonly Brush Clear = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)), Bright = B(0xFFFFFF), Black = B(0x050606), Sea = B(0x0F4F6E);
         public static bool Console { get; private set; }
 
         private static readonly Brush[] Bank = { B(0x1F5F5C), B(0x5E4377), B(0x6E5226), B(0x2F5480) };

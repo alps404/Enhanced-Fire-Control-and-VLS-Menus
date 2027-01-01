@@ -16,7 +16,10 @@ namespace VlsCellMenu
         public Vector2 Min, Max;
         public bool Ring;            // cells in a circle around a hub
         public bool Round;           // round tubes
+        public bool Pack;            // five or more rounds side by side under each hatch
         public bool Drum;            // each cell is a revolving drum with several rounds under one hatch
+        public bool Covered;         // outer covers over the hatches
+        public int Side;             // -1 or 1: the row along that edge of a submarine
         public Vent Vent;            // where the exhaust duct lies
         public Vector2 Mid { get { return (Min + Max) / 2; } }
 
@@ -153,9 +156,13 @@ namespace VlsCellMenu
                 }
                 foreach (List<Cell> c in Clusters(all, pitch * 2.2f))
                 {
-                    var m = new Block();
-                    m.Cells.AddRange(c);
-                    modules.Add(m);
+                    bool apart = Apart(c);
+                    foreach (var row in c.GroupBy(q => apart ? q.Pos.x < 0 ? -1 : 1 : 0))
+                    {
+                        var m = new Block { Side = row.Key };
+                        m.Cells.AddRange(row);
+                        modules.Add(m);
+                    }
                 }
             }
             foreach (Block m in modules) m.Measure();
@@ -164,7 +171,7 @@ namespace VlsCellMenu
                 for (int j = i + 1; j < modules.Count; j++)
                 {
                     Block a = modules[i], b = modules[j];
-                    if (a.Ring || b.Ring || a.Cells.Count < 2 && b.Cells.Count < 2) continue;
+                    if (a.Ring || b.Ring || a.Side * b.Side < 0 || a.Cells.Count < 2 && b.Cells.Count < 2) continue;
                     float reach = Math.Min(a.Cells.Count < 2 ? float.MaxValue : Pitch(a.Cells), b.Cells.Count < 2 ? float.MaxValue : Pitch(b.Cells)) * 1.08f;
                     if (Gap(a.Min.x, a.Max.x, b.Min.x, b.Max.x) > reach || Gap(a.Min.y, a.Max.y, b.Min.y, b.Max.y) > reach) continue;
                     if (!a.Cells.Any(p => b.Cells.Any(q => (p.Pos - q.Pos).magnitude <= reach))) continue;
@@ -175,6 +182,15 @@ namespace VlsCellMenu
                     break;
                 }
             return modules;
+        }
+
+        /// <summary>Hatches along both edges of a submarine, with room for another row between them: two launchers to the eye.</summary>
+        private static bool Apart(List<Cell> cells)
+        {
+            if (cells.Any(c => c.Lid == null || Math.Abs(c.Pos.x) < 0.002f)) return false;
+            var port = cells.Where(c => c.Pos.x < 0).ToList();
+            var starboard = cells.Where(c => c.Pos.x > 0).ToList();
+            return port.Count > 1 && starboard.Count > 1 && starboard.Min(c => c.Lid.Min.x) - port.Max(c => c.Lid.Max.x) >= cells.Average(c => c.Lid.Max.x - c.Lid.Min.x);
         }
 
         /// <summary>The distance from a cell to its nearest neighbour.</summary>
@@ -225,8 +241,10 @@ namespace VlsCellMenu
         private static void Style(Block m)
         {
             string name = m.Cells[0].System + " " + m.Cells[0].Type;
-            m.Drum = m.Cells.All(c => c.Depth >= 5);
-            m.Round = m.Ring || m.Drum || Tubular.IsMatch(name);
+            m.Covered = m.Cells.Any(c => c.Shields.Count > 0);
+            m.Pack = m.Cells.All(c => c.Tubes.Count >= 5);
+            m.Drum = !m.Pack && m.Cells.All(c => c.Depth >= 5);
+            m.Round = m.Ring || m.Drum || m.Cells.All(c => c.Lid != null) || Tubular.IsMatch(name);
             m.Vent = m.Ring || m.Drum ? Vent.None : SideVent.IsMatch(name) ? Vent.Inboard : MiddleVent.IsMatch(name) ? Vent.Middle : Vent.None;
         }
 

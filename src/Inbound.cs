@@ -100,6 +100,9 @@ namespace VlsCellMenu
             return list.OrderBy(t => t.Range).Take(60).ToList();
         }
 
+        /// <summary>For a submarine: the torpedoes coming at it, soonest first, and then its contacts.</summary>
+        public static List<Threat> TorpedoesAndContacts(ObjectBase ship) { return Torpedoes(ship).Concat(Contacts(ship)).ToList(); }
+
         /// <summary>The ship, or other unit of its side, that this missile is homing on now; null for none.</summary>
         public static ObjectBase LockedOn(ObjectBase o, ObjectBase ship, IList<ObjectBase> others)
         {

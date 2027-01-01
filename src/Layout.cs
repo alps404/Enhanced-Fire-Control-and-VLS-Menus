@@ -47,6 +47,8 @@ namespace VlsCellMenu
     internal sealed class Hull
     {
         public float Stern, Bow, HalfBeam;
+        /// <summary>A submarine's outline; null for a ship.</summary>
+        public Silhouette Boat;
         public float Along(float y) { return (y - Stern) / (Bow - Stern); }
     }
 
@@ -150,6 +152,8 @@ namespace VlsCellMenu
             }
             // in the cell view launchers at the sides of the ship go up to the sides, as far as the tallest zone leaves room
             float highest = onShip || hull == null || inners.Count == 0 ? 0 : inners.Max(i => Zoned(i.zone, i.groups, i.inner, 0).Height);
+            // the two rows of a submarine do not meet in the middle
+            if (!onShip && hull?.Boat != null && inners.Any(i => i.groups.Any(g => g.Mid.x < -0.02f) && i.groups.Any(g => g.Mid.x > 0.02f))) highest += size;
             foreach (var (z, groups, inner) in inners) parts.Add((z, Zoned(z, groups, inner, highest)));
 
             // the zones along the ship
@@ -211,8 +215,8 @@ namespace VlsCellMenu
             else
             {
                 Spread<Cell> at = OfModule(m);
-                float d = m.Drum ? (float)Math.Round(size * (onShip ? 1.8f : 1.9f)) : size;
-                float gap = onShip ? (size >= 8 ? 2 : 1) : Gap, strip = onShip ? 0 : Strip(size);
+                float d = m.Pack ? (float)Math.Round(size * (onShip ? 1.8f : 2.2f)) : m.Drum ? (float)Math.Round(size * (onShip ? 1.8f : 1.9f)) : m.Cells.Any(c => c.Lid != null && c.Tubes.Count > 1) ? (float)Math.Round(size * 1.6f) : size;
+                float gap = onShip ? (size >= 8 ? 2 : 1) : Gap, strip = onShip ? 0 : m.Covered ? 2 * Strip(size) + 1 : Strip(size);
                 float duct = m.Vent == Vent.None ? 0 : Math.Max(2, (float)Math.Round(size * (m.Vent == Vent.Middle ? 0.14f : 0.2f)));
                 // the duct runs between the two rows of cells, whichever way the module is turned
                 bool upright = m.Vent == Vent.Middle && at.Cols == 2, flat = m.Vent == Vent.Middle && !upright && at.Rows == 2;

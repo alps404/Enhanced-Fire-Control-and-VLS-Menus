@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using Noesis;
 using SeaPower;
+using V2 = UnityEngine.Vector2;
 
 namespace VlsCellMenu
 {
@@ -21,7 +22,8 @@ namespace VlsCellMenu
         private float _size, _builtW, _builtH;
         private readonly Dictionary<Tube, string> _picked = new Dictionary<Tube, string>();      // tube -> its round (null: empty cell)
         private readonly Dictionary<Tube, TubeBox> _boxes = new Dictionary<Tube, TubeBox>();
-        private readonly Dictionary<Cell, TubeBox> _strips = new Dictionary<Cell, TubeBox>();
+        private readonly Dictionary<Cell, TubeBox> _strips = new Dictionary<Cell, TubeBox>(), _covers = new Dictionary<Cell, TubeBox>();
+        private string _openTip, _coverTip;
         private readonly Dictionary<Cell, TubeBox> _deck = new Dictionary<Cell, TubeBox>();
         private readonly List<(Group group, Border box)> _marks = new List<(Group, Border)>();
         private readonly List<(Bank bank, Button2 button)> _bankButtons = new List<(Bank, Button2)>();
@@ -32,7 +34,7 @@ namespace VlsCellMenu
         private readonly List<OrderRow> _rows = new List<OrderRow>();
 
         private readonly TextBlock _targetText = Ui.Text("", 14, Ui.Console ? Ui.OnPanel : null), _selectedText = Ui.Text("", 13, Ui.Console ? Ui.OnPanel : null), _summary = Ui.Text("", 12, Ui.OnPanel), _queueTitle = Ui.Text("QUEUE", 12, Ui.OnPanel);
-        private readonly Button2 _pick, _clearTarget, _open, _clear, _done, _openAll, _fireAll, _fire;
+        private readonly Button2 _pick, _clearTarget, _open, _clear, _done, _water, _cover, _openAll, _fireAll, _fire;
         private readonly Canvas _ship = new Canvas { HorizontalAlignment = HorizontalAlignment.Left };
         private readonly ThreatList _inbound, _contacts;
         private readonly ModeSwitch _mode;
@@ -44,9 +46,18 @@ namespace VlsCellMenu
         private readonly WrapPanel _ammo = new WrapPanel();
         private float _next;
 
-        private sealed class TubeBox { public Border Box; public TextBlock Text; public string Look, Tip; public List<Border> Pips; public bool Bare; }
+        private sealed class TubeBox { public Border Box; public TextBlock Text; public string Look, Tip; public List<Border> Pips; public bool Bare; public Path Shape;
+            /// <summary>A hatch with a shape of its own is painted instead of the square around it.</summary>
+            public void Paint(Brush back, Brush edge, float thick)
+            {
+                if (Shape == null) { Box.Background = back; Box.BorderBrush = edge; Box.BorderThickness = new Thickness(thick); return; }
+                Shape.Fill = back;
+                Shape.Stroke = edge ?? Ui.Line;
+                Shape.StrokeThickness = Math.Max(0.5f, thick);
+            }
+        }
         private sealed class AmmoCard { public string Ammo; public Border Box; public TextBlock Count, Range, Chosen; public Button2 Less, More; public Toggle Auto; public bool Seen; }
-        private sealed class OrderRow { public Order O; public Border Line; public TextBlock Title, State; public Button2 Hatch, Fire, Target, Remove; }
+        private sealed class OrderRow { public Order O; public Border Line; public TextBlock Title, State; public Button2 Hatch, Fire, Target, Remove, Water, Cover; public string HatchTip, CoverTip; }
 
         /// <param name="old">the panel this one replaces after a change of style</param>
         public VlsPanel(Ship ship, VlsPanel old = null)
@@ -64,8 +75,11 @@ namespace VlsCellMenu
             _clearTarget = new Button2("Clear", () => SetTarget(null));
             _open = new Button2("Open Hatches", OpenPicked);
             _clear = new Button2("Clear Selection", () => { _picked.Clear(); Refresh(); });
+            _water = new Button2("Flood Tubes", () => { Pump(ChosenCells()); Refresh(); });
+            Ui.Tip(_water.Box, "Floods or drains the selected missile tubes.\nA hatch opens only over a flooded tube, and a tube can be drained only with its hatch shut");
+            _cover = new Button2("Open Covers", () => { Covers.Switch(CoveredCells()); Refresh(); });
             _done = new Button2("Done, New Selection", () => Edit(null));
-            _openAll = new Button2("Open All Hatches", () => { foreach (Order o in Mine()) Fire.SetHatches(o, true); });
+            _openAll = new Button2("Open All Hatches", () => { foreach (Order o in Mine()) if (WhyNotOpen(o.Pending.Select(s => s.T)) == null) Fire.SetHatches(o, true); });
             _fireAll = new Button2("Fire All", () => { foreach (Order o in Mine()) Fire.Shoot(o); if (_editing != null) Done(_editing); }, Ui.Red);
             _mode = new ModeSwitch("VLS DEFENSE MODE", "switch", "Hold", new[]
             {
@@ -74,7 +88,6 @@ namespace VlsCellMenu
                 ("Hold: the ship never fires its VLS by itself", "Fires only on your order")
             }, m => { Defense.Set(Ship, m); Refresh(); });
             Ui.Tip(_fire.Box, "Opens the hatches of the selected cells and launches as soon as they are open.\nCells without hatches launch straight away");
-            Ui.Tip(_open.Box, "Gray when the selected cells have no hatches: those fire straight away");
             _scroll.Content = _cells;
 
             _sams = new Toggle("SAMs at Surface Targets", on => { Ship.SamsAtSurface = on; Defense.StopForbidden(Ship); });
@@ -99,7 +112,7 @@ namespace VlsCellMenu
                 (cells, true),
                 (Frame.Bar(Size.Ammo, left, false, -1, () => _ammoView.ActualHeight, h => Fit(_ammoView, Size.Ammo, 118)), false),
                 (_ammoView, false),
-                (Ui.Row(_selectedText, _open.Box, _clear.Box, _done.Box), false),
+                (Ui.Row(_selectedText, _water.Box, _cover.Box, _open.Box, _clear.Box, _done.Box), false),
                 (Ui.Row(_queueTitle, _openAll.Box, _fireAll.Box), false),
                 (Frame.Bar(Size.Queue, left, false, -1, () => _queueView.ActualHeight, h => Fit(_queueView, Size.Queue, 170)), false),
                 (Ui.Display("", _queueView, false), false)));
@@ -171,18 +184,21 @@ namespace VlsCellMenu
             _marks.Clear();
             _ship.Width = w;
             _ship.Height = h;
+            Silhouette boat = Ship.Hull.Boat;
             _ship.Children.Add(new Path
             {
-                Data = Geometry.Parse("M4," + F(h * 0.12f) + " L" + F(w * 0.72f) + ",3 C" + F(w * 0.86f) + "," + F(h * 0.06f) + " " + F(w * 0.95f) + "," + F(h * 0.25f) + " " + F(w - 3) + "," + F(h / 2)
+                Data = Geometry.Parse(boat != null ? boat.HullPath(Ship.Hull, w, h) : "M4," + F(h * 0.12f) + " L" + F(w * 0.72f) + ",3 C" + F(w * 0.86f) + "," + F(h * 0.06f) + " " + F(w * 0.95f) + "," + F(h * 0.25f) + " " + F(w - 3) + "," + F(h / 2)
                     + " C" + F(w * 0.95f) + "," + F(h * 0.75f) + " " + F(w * 0.86f) + "," + F(h * 0.94f) + " " + F(w * 0.72f) + "," + F(h - 3) + " L4," + F(h * 0.88f) + " Z"),
                 Stroke = Ui.Console ? Ui.Green : Ui.Line, StrokeThickness = 1.5f, Fill = Ui.Hull
             });
+            string sail = boat?.SailPath(Ship.Hull, w, h);
+            if (sail != null) _ship.Children.Add(new Path { Data = Geometry.Parse(sail), Stroke = Ui.Console ? Ui.Green : Ui.Line, StrokeThickness = 1, Fill = Ui.Card, IsHitTestVisible = false });
             View deck = Layout.OfShip(Ship.Plan, Ship.Hull, w, h);
             foreach (Group g in deck.Groups.Keys)
             {
                 var f = deck.Groups[g];
                 var frame = new Border { Width = f.w, Height = f.h, Background = Ui.Empty, BorderThickness = new Thickness(1) };
-                Ui.Tip(frame, g.Name + ": " + g.Modules.Sum(m => m.Cells.Count) + " cells" + (Ship.Banks.Count > 1 ? "\nClick to show only these" : ""));
+                Ui.Tip(frame, g.Name + ": " + HowMany(g.Modules.SelectMany(m => m.Cells)) + (Ship.Banks.Count > 1 ? "\nClick to show only these" : ""));
                 Ui.OnClick(frame, () => ShowNext(g));
                 At(_ship, frame, f.x, f.y);
                 _marks.Add((g, frame));
@@ -194,7 +210,11 @@ namespace VlsCellMenu
                         var p = deck.Cells[c];
                         var box = new Border { Width = p.d, Height = p.d, IsHitTestVisible = false, CornerRadius = new CornerRadius(m.Round ? p.d / 2 : 0) };
                         At(_ship, box, p.x, p.y);
-                        _deck[c] = new TubeBox { Box = box, Pips = m.Drum && p.d >= 16 ? Pips(_ship, c, p.x, p.y, p.d) : null };
+                        var b = _deck[c] = new TubeBox { Box = box, Pips = m.Drum && p.d >= 16 ? Pips(_ship, c, p.x, p.y, p.d) : null };
+                        if (c.Lid == null) continue;
+                        box.CornerRadius = new CornerRadius(0);
+                        box.Child = b.Shape = Outline(c.Lid, p.d);
+                        if (c.Tubes.Count > 1 && p.d >= 14) b.Pips = Seats(_ship, c, p.x, p.y, p.d);
                     }
                 }
             }
@@ -222,6 +242,26 @@ namespace VlsCellMenu
             return new Border { Width = m.w, Height = m.h, CornerRadius = new CornerRadius(m.w / 2), Background = Ui.Card, BorderBrush = Ui.Dim, BorderThickness = new Thickness(1), IsHitTestVisible = false };
         }
 
+        private static Path Outline(Cover lid, float d)
+        {
+            return new Path { Data = Geometry.Parse("M" + string.Join(" L", lid.Edge.Select(p => lid.On(p, d)).Select(p => F(p.x) + "," + F(p.y))) + " Z"), Fill = Ui.Card, Stroke = Ui.Dim, StrokeThickness = 1, IsHitTestVisible = false };
+        }
+
+        /// <summary>The cells under one hatch, each where it is.</summary>
+        private static List<Border> Seats(Canvas canvas, Cell c, float x, float y, float d)
+        {
+            List<V2> at = c.Lid.Places(c.Tubes.Select(t => t.Pos).ToList(), d, out float size);
+            var pips = new List<Border>();
+            foreach (V2 p in at)
+            {
+                var pip = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size / 2), IsHitTestVisible = false };
+                Panel.SetZIndex(pip, 2);
+                At(canvas, pip, x + p.x - size / 2, y + p.y - size / 2);
+                pips.Add(pip);
+            }
+            return pips;
+        }
+
         private static Border Duct(float w, float h)
         {
             return new Border { Width = w, Height = h, Background = Ui.Line, CornerRadius = new CornerRadius(1), IsHitTestVisible = false };
@@ -244,8 +284,9 @@ namespace VlsCellMenu
             return pips;
         }
 
-        private static void Fill(TubeBox b, Cell c, Brush full)
+        private void Fill(TubeBox b, Cell c, Brush full)
         {
+            if (c.Lid != null && b.Pips.Count == c.Tubes.Count) { for (int i = 0; i < b.Pips.Count; i++) { string r = c.Tubes[i].Rounds().FirstOrDefault(); b.Pips[i].Background = r == null ? Ui.Line : Ui.AmmoColor(Index(r)); } return; }
             int n = b.Pips.Count, lit = Math.Min(n, (int)Math.Ceiling(Ship.Left(c) * (double)n / Math.Max(1, c.Depth)));
             for (int i = 0; i < n; i++) b.Pips[i].Background = i < lit ? full : Ui.Line;
         }
@@ -255,20 +296,18 @@ namespace VlsCellMenu
             Tube shown = c.Tubes.FirstOrDefault(t => t.Rounds().Any());
             string round = shown?.Rounds().First();
             bool chosen = c.Tubes.Any(Chosen), open = c.Tubes.Any(Hatches.IsOpen), queued = c.Tubes.Any(orderOf.ContainsKey), firing = c.Tubes.Any(t => orderOf.TryGetValue(t, out Order o) && o.Firing);
-            bool dim = _bank != null && !_bank.Cells.Contains(c);
-            string look = round + chosen + open + queued + firing + dim + (b.Pips != null ? Ship.Left(c) : 0);
+            bool dim = _bank != null && !_bank.Cells.Contains(c), wet = SubTubes.NeedsWater(c.Tubes[0]) && SubTubes.IsWet(c.Tubes[0]);
+            string look = wet + round + chosen + open + queued + firing + dim + (b.Pips == null ? "" : c.Lid != null ? string.Join(",", c.Tubes.Select(t => t.Rounds().FirstOrDefault())) : Ship.Left(c).ToString());
             if (look == b.Look) return;
             bool was = b.Tip != null;
             b.Look = look;
             Brush color = round == null ? Ui.Gray : Ui.AmmoColor(Index(round));
-            b.Box.Background = b.Pips != null ? Ui.Card : color;
             if (b.Pips != null) Fill(b, c, color);
             Brush edge = b.Pips != null ? Ui.Dim : null;
-            b.Box.BorderBrush = chosen ? Ui.Bright : firing ? Ui.Red : queued ? Ui.Amber : open ? Ui.Green : edge;
-            b.Box.BorderThickness = new Thickness(chosen ? 2 : firing || queued || open ? 1.5f : edge != null ? 1 : 0);
+            b.Paint(b.Pips != null ? Ui.Card : color, chosen ? Ui.Bright : firing ? Ui.Red : queued ? Ui.Amber : open ? Ui.Green : wet ? Ui.Sea : edge, chosen ? 2 : firing || queued || open || wet ? 1.5f : edge != null ? 1 : 0);
             b.Box.Opacity = round == null || dim ? 0.4f : 1f;
             // a chosen cell stands out: one pixel larger on each side
-            if (chosen == was) return;
+            if (chosen == was || b.Shape != null) { b.Tip = chosen ? "" : null; return; }
             b.Tip = chosen ? "" : null;
             float d = chosen ? 1 : -1;
             b.Box.Width += 2 * d;
@@ -295,7 +334,7 @@ namespace VlsCellMenu
                     _bankButtons.Add((b, button));
                 }
                 Add(null, "All VLS");
-                foreach (Bank b in Ship.Banks) Add(b, b.Name + "  " + b.Cells.Count);
+                foreach (Bank b in Ship.Banks) Add(b, b.Name + "  " + b.Cells.Sum(c => c.Lid != null ? c.Tubes.Count : 1));
                 stack.Children.Add(row);
             }
             return stack;
@@ -306,6 +345,14 @@ namespace VlsCellMenu
             _bank = b;
             _size = 0;
             Refresh();
+        }
+
+        /// <summary>"24 cells"; where several lie under one hatch also how many hatches.</summary>
+        internal static string HowMany(IEnumerable<Cell> cells)
+        {
+            List<Cell> all = cells.ToList();
+            int tubes = all.Sum(c => c.Lid != null ? c.Tubes.Count : 1);
+            return tubes == all.Count ? tubes + " cells" : all.Count + (all.Count == 1 ? " hatch, " : " hatches, ") + tubes + " cells";
         }
 
         private static string F(float v) { return v.ToString("0.##", CultureInfo.InvariantCulture); }
@@ -326,10 +373,11 @@ namespace VlsCellMenu
             _cells.Children.Clear();
             _boxes.Clear();
             _strips.Clear();
+            _covers.Clear();
             foreach (var g in v.Groups)
             {
                 Bank only = _bank;
-                string text = (only != null ? only.Name : g.Key.Name).ToUpperInvariant() + "  " + g.Key.Modules.Sum(m => m.Cells.Count(c => only == null || only.Cells.Contains(c))) + " cells";
+                string text = (only != null ? only.Name : g.Key.Name).ToUpperInvariant() + "  " + HowMany(g.Key.Modules.SelectMany(m => m.Cells).Where(c => only == null || only.Cells.Contains(c)));
                 var title = Ui.Text(text, 12, Ui.Dim);
                 title.Width = g.Value.w + 14;
                 title.Height = Layout.Header - 2;
@@ -350,8 +398,10 @@ namespace VlsCellMenu
         private void DrawCell(Block m, Cell c, (float x, float y, float d) at, float size)
         {
             float x = at.x, y = at.y, d = at.d, strip = Layout.Strip(size);
-            if (!m.Ring) AddStrip(_cells, c, x, y + d, d, strip);
-            if (c.Tubes.Count == 1)
+            if (!m.Ring) AddStrip(_strips, _cells, c, x, y + d, d, strip);
+            if (!m.Ring && c.Shields.Count > 0) AddStrip(_covers, _cells, c, x, y + d + strip + 1, d, strip);
+            if (c.Lid != null && !m.Drum) DrawLid(c, x, y, d, size);
+            else if (c.Tubes.Count == 1)
             {
                 TubeBox b = Place(_cells, c.Tubes[0], x, y, d, true, m.Round);
                 if (m.Drum) b.Pips = Pips(_cells, c, x, y, d);
@@ -389,12 +439,49 @@ namespace VlsCellMenu
             }
             if (m.Ring)
             {
-                AddStrip(_cells, c, x + d * 0.25f, y + d * 0.76f, d * 0.5f, Math.Max(4, d * 0.13f));
+                AddStrip(_strips, _cells, c, x + d * 0.25f, y + d * 0.76f, d * 0.5f, Math.Max(4, d * 0.13f));
                 _strips[c].Bare = true;
             }
         }
 
-        private void AddStrip(Canvas canvas, Cell c, float x, float y, float width, float height)
+        /// <summary>A hatch of a submarine in its own shape, with the cells under it.</summary>
+        private void DrawLid(Cell c, float x, float y, float d, float size)
+        {
+            Path shape = Outline(c.Lid, d);
+            if (c.Tubes.Count == 1)
+            {
+                TubeBox b = Place(_cells, c.Tubes[0], x, y, d, true, true);
+                b.Box.CornerRadius = new CornerRadius(0);
+                b.Box.Child = null;
+                var both = new Grid { Background = Brushes.Transparent };
+                both.Children.Add(shape);
+                both.Children.Add(b.Text);
+                b.Box.Child = both;
+                b.Shape = shape;
+                return;
+            }
+            var lid = new Border { Width = d, Height = d, Background = Brushes.Transparent, Child = shape };
+            Ui.OnClick(lid, () => ToggleCell(c));
+            At(_cells, lid, x, y);
+            List<V2> at = c.Lid.Places(c.Tubes.Select(t => t.Pos).ToList(), d, out float part);
+            for (int i = 0; i < c.Tubes.Count; i++)
+            {
+                TubeBox b = Place(_cells, c.Tubes[i], x + at[i].x - part / 2, y + at[i].y - part / 2, part, false, true);
+                if (part < 13) b.Text.Visibility = Visibility.Collapsed;
+            }
+            if (_strips.TryGetValue(c, out TubeBox bar)) bar.Shape = shape;
+            TextBlock name = Ui.Text(c.Label, size >= 40 ? 11 : 9, Ui.Bright);
+            name.Margin = new Thickness(0);
+            name.HorizontalAlignment = HorizontalAlignment.Center;
+            var badge = new Border { Width = size >= 40 ? 24 : 19, Height = size >= 40 ? 15 : 12, Child = name, IsHitTestVisible = false };
+            Panel.SetZIndex(badge, 5);
+            // beside the cells: at the hinge where the hatch is longer than they need, else in the corner
+            float middle = at.Average(p => p.y) - d / 2;
+            bool hinge = Math.Abs(middle) > d * 0.05f;
+            At(_cells, badge, hinge ? x + (d - badge.Width) / 2 : x, hinge && middle < 0 ? y + d - badge.Height - 1 : y + 1);
+        }
+
+        private void AddStrip(Dictionary<Cell, TubeBox> to, Canvas canvas, Cell c, float x, float y, float width, float height)
         {
             var text = Ui.Text("", Math.Max(4, height - 3));
             text.HorizontalAlignment = HorizontalAlignment.Center;
@@ -403,7 +490,7 @@ namespace VlsCellMenu
             Ui.OnClick(box, () => ToggleCell(c));
             Panel.SetZIndex(box, 4);
             At(canvas, box, x, y);
-            _strips[c] = new TubeBox { Box = box, Text = text };
+            to[c] = new TubeBox { Box = box, Text = text };
         }
 
         private TubeBox Place(Canvas canvas, Tube t, float x, float y, float size, bool whole, bool round)
@@ -587,6 +674,7 @@ namespace VlsCellMenu
         private void OpenPicked()
         {
             if (_target != null) { OpenForTarget(); return; }
+            if (!AllByHand && WhyNotOpen(_picked.Keys) != null) return;
             Fire.OpenByHand(_picked.Keys.ToList(), !AllByHand);
             Refresh();
         }
@@ -599,6 +687,51 @@ namespace VlsCellMenu
             if (_editing != null || _target == null || _target.Gone || _picked.Count == 0) return;
             Order o = Fire.Add(Ship, _target, _picked, true);
             if (o != null) Edit(o);
+        }
+
+        // ---- the water in a submarine's missile tubes ----
+
+        private IEnumerable<Cell> ChosenCells() { return Ship.Cells.Where(c => SubTubes.NeedsWater(c.Tubes[0]) && c.Tubes.Any(Chosen)); }
+
+        private static bool WantsFlooding(IEnumerable<Cell> cells) { return cells.Select(SubTubes.OfCell).Any(h => h.Water == Water.Dry || h.Water == Water.Draining); }
+
+        /// <summary>Flood them, or drain them when all are flooded.</summary>
+        internal static void Pump(IEnumerable<Cell> cells)
+        {
+            List<Cell> all = cells.ToList();
+            bool flood = WantsFlooding(all);
+            foreach (Chamber h in all.Select(SubTubes.OfCell)) if (flood) SubTubes.Flood(h); else SubTubes.Drain(h);
+        }
+
+        private IEnumerable<Cell> CoveredCells() { return Ship.Cells.Where(c => c.Shields.Count > 0 && c.Tubes.Any(Chosen)); }
+
+        /// <summary>Why the hatches over these tubes cannot be opened by hand now; null: they can.</summary>
+        internal static string WhyNotOpen(IEnumerable<Tube> tubes)
+        {
+            List<Tube> lids = tubes.Where(t => t.HasHatch).ToList();
+            if (lids.Count == 0) return "the selected cells have no hatches, they fire straight away";
+            List<string> dry = lids.Where(t => !SubTubes.IsWet(t)).Select(t => t.Cell.Label).Distinct().ToList();
+            if (dry.Count > 0) return "flood " + (dry.Count == 1 ? "cell " : "cells ") + string.Join(", ", dry.Take(6)) + (dry.Count > 6 ? " and " + (dry.Count - 6) + " more" : "") + " first";
+            return lids.All(Covers.IsOpen) ? null : lids.Any(t => Covers.IsMoving(t.Cell)) ? "the outer covers are moving" : "open the outer covers first";
+        }
+
+        private static void Tip(Button2 b, ref string last, string text) { if (text == last) return; last = text; Ui.Tip(b.Box, text); }
+
+        private static void ShowCovers(Button2 b, List<Cell> cells, ref string tip)
+        {
+            b.Show(cells.Count > 0);
+            if (cells.Count == 0) return;
+            bool open = Covers.WantsOpening(cells);
+            string not = open ? Covers.WhyNotOpen(cells) : Covers.WhyNotShut(cells);
+            b.Set(open ? "Open Covers" : "Close Covers", not == null, open && not == null);
+            Tip(b, ref tip, not != null ? "Not now: " + not : open ? "Opens the outer covers over these tubes. Their hatches stay shut, and the covers stay open until you close them.\nA cover that reaches over neighbouring tubes opens for those too" : "Closes the outer covers over these tubes");
+        }
+
+        private static void Show(Button2 b, List<Cell> cells, string what)
+        {
+            bool flood = WantsFlooding(cells);
+            b.Show(cells.Count > 0);
+            if (cells.Count > 0) b.Set((flood ? "Flood " : "Drain ") + what, cells.Select(SubTubes.OfCell).Any(h => (flood ? SubTubes.WhyNotFlood(h) : SubTubes.WhyNotDrain(h)) == null), flood);
         }
 
         private IEnumerable<Order> Mine() { return Fire.Queue.Where(o => o.Ship == Ship).ToList(); }
@@ -621,6 +754,7 @@ namespace VlsCellMenu
             foreach (Order o in Mine()) foreach (Shot s in o.Pending) orderOf[s.T] = o;
             foreach (var kv in _boxes) Draw(kv.Key, kv.Value, orderOf.TryGetValue(kv.Key, out Order o) ? o : null);
             foreach (var kv in _strips) Draw(kv.Key, kv.Value);
+            foreach (var kv in _covers) DrawCover(kv.Key, kv.Value);
             foreach (var kv in _deck) DrawOnShip(kv.Key, kv.Value, orderOf);
             _mode.Show(Ship.Mode, Ship.Unit._weaponStatus == ObjectBase.WeaponStatus.Hold);
             _sams.Show(Ship.SamsAtSurface);
@@ -639,7 +773,7 @@ namespace VlsCellMenu
             foreach (var b in _bankButtons) b.button.Set(null, true, b.bank == _bank);
 
             int loaded = Ship.Tubes.Count(t => t.Rounds().Any());
-            _summary.Text = Ship.Launchers.Count + " launchers, " + Ship.Cells.Count + " cells, " + loaded + " of " + Ship.Tubes.Count + " tubes loaded" + (Ship.Tubes.Any(t => t.HasHatch) ? ", " + Ship.Cells.Count(c => c.Tubes.Any(Hatches.IsOpen)) + " hatches open" : "") + Waits() + ".  Bow to the right.";
+            _summary.Text = Ship.Launchers.Count + " launchers, " + HowMany(Ship.Cells) + ", " + loaded + " of " + Ship.Tubes.Count + " tubes loaded" + (Ship.Tubes.Any(t => t.HasHatch) ? ", " + Ship.Cells.Count(c => c.Tubes.Any(Hatches.IsOpen)) + " hatches open" : "") + (Ship.Cells.Any(c => SubTubes.NeedsWater(c.Tubes[0])) ? ", " + Ship.Cells.Count(c => SubTubes.NeedsWater(c.Tubes[0]) && SubTubes.IsWet(c.Tubes[0])) + " flooded" : "") + (Covers.Has(Ship) ? ", " + Ship.Cells.Count(c => c.Shields.Count > 0 && Covers.State(c) == Door.Open) + " under open covers" : "") + Waits() + ".  Bow to the right.";
 
             bool picking = PickState.Current != null;
             Aim target = Target;
@@ -661,10 +795,14 @@ namespace VlsCellMenu
                 : n == 0 ? (_target == null ? "Select cells" : "Select cells to fire at this target") : n + (n == 1 ? " cell selected" : " cells selected");
             _open.Show(_editing == null);
             _clear.Show(_editing == null);
+            Show(_water, ChosenCells().ToList(), "Tubes");
             _done.Show(_editing != null);
             bool shut = _target == null && AllByHand;
             bool lids = _picked.Keys.Any(t => t.HasHatch);
-            _open.Set(shut ? "Close Hatches" : "Open Hatches", lids, lids && !shut);
+            string not = shut ? null : n == 0 ? "select cells first" : WhyNotOpen(_picked.Keys);
+            _open.Set(shut ? "Close Hatches" : "Open Hatches", lids && not == null, lids && not == null && !shut);
+            Tip(_open, ref _openTip, not != null ? "Not now: " + not : shut ? "Closes the hatches of the selected cells" : "Opens the hatches of the selected cells");
+            ShowCovers(_cover, CoveredCells().ToList(), ref _coverTip);
             _clear.Set(null, n > 0, false);
             DrawQueue();
         }
@@ -683,13 +821,44 @@ namespace VlsCellMenu
             bool moving = c.Tubes.Any(Hatches.IsMoving), open = c.Tubes.Any(Hatches.IsOpen);
             bool none = !c.Tubes.Any(t => t.HasHatch);
             string look = none ? "NO HATCH" : moving ? "MOVING" : open ? "OPEN" : "CLOSED";
+            if (!moving && !open && SubTubes.NeedsWater(c.Tubes[0])) { DrawWater(c, b, none); return; }
             if (look == b.Look) return;
             b.Look = look;
             b.Box.Background = moving ? Ui.Amber : open ? Ui.Green : Ui.Empty;
+            if (b.Shape != null) { b.Shape.Stroke = moving ? Ui.Amber : open ? Ui.Green : Ui.Dim; b.Shape.StrokeThickness = moving || open ? 2 : 1; }
             b.Text.Text = b.Bare || none && b.Box.Width < 54 ? "" : b.Box.Width >= 36 ? look : b.Box.Width >= 32 ? (moving ? "MOVE" : open ? "OPEN" : "SHUT") : "";
             b.Text.Foreground = moving || open ? Ui.Dark : Ui.Dim;
             if (none) b.Box.Opacity = 0.5f;
             Ui.Tip(b.Box, none ? "No hatch: fires straight away" + (c.Tubes.Count > 1 ? "\nClick to select the whole cell" : "") : "Hatch " + (moving ? "moving" : open ? "open" : "closed") + (c.Tubes.Count > 1 ? "\nClick to select the whole cell" : ""));
+        }
+
+        /// <summary>The second bar, on boats with outer covers over the hatches.</summary>
+        private static void DrawCover(Cell c, TubeBox b)
+        {
+            Door now = Covers.State(c);
+            bool open = now == Door.Open, moving = now == Door.Opening || now == Door.Closing;
+            string look = now.ToString();
+            if (look == b.Look) return;
+            b.Look = look;
+            b.Box.Background = moving ? Ui.Amber : open ? Ui.Green : Ui.Gray;
+            b.Text.Text = b.Box.Width >= 42 ? moving ? "MOVING" : open ? "CLEAR" : "COVERED" : b.Box.Width >= 26 ? moving ? "…" : open ? "CLR" : "CVR" : "";
+            b.Text.Foreground = open || moving ? Ui.Dark : Ui.Bright;
+            Ui.Tip(b.Box, "Outer cover " + (moving ? look.ToLowerInvariant() : open ? "open" : "shut: open it before the hatch"));
+        }
+
+        /// <summary>A submarine's tube with its hatch shut: what counts next is whether it is flooded.</summary>
+        private static void DrawWater(Cell c, TubeBox b, bool none)
+        {
+            Chamber h = SubTubes.OfCell(c);
+            bool pumping = h.Water == Water.Flooding || h.Water == Water.Draining, full = h.Water == Water.Flooded;
+            string look = h.Water + (pumping ? Reload.Clock(h.Left) : "");
+            if (look == b.Look) return;
+            b.Look = look;
+            b.Box.Background = pumping ? Ui.Amber : full ? Ui.Sea : Ui.Empty;
+            if (b.Shape != null) { b.Shape.Stroke = pumping ? Ui.Amber : full ? Ui.Sea : Ui.Dim; b.Shape.StrokeThickness = pumping || full ? 2 : 1; }
+            b.Text.Text = b.Bare ? "" : pumping ? b.Box.Width >= 24 ? Reload.Clock(h.Left) : "" : full ? b.Box.Width >= 42 ? "FLOODED" : b.Box.Width >= 26 ? "WET" : "" : b.Box.Width >= 22 ? "DRY" : "";
+            b.Text.Foreground = pumping ? Ui.Dark : full ? Ui.Bright : Ui.Dim;
+            Ui.Tip(b.Box, (h.Water == Water.Dry ? "Dry: flood it before the launch" : h.Water + (pumping ? ", " + Reload.Clock(h.Left) + " left" : "")) + (none ? "\nNo hatch" : "\nHatch closed") + (c.Tubes.Count > 1 ? "\nClick to select the whole cell" : ""));
         }
 
         private void Draw(Tube t, TubeBox b, Order order)
@@ -700,24 +869,23 @@ namespace VlsCellMenu
             bool suits = round != null && t.Rounds().Any(Suits);
             int left = b.Pips != null ? Ship.Left(t.Cell) : count;
             double seconds = Wait(t);
+            string water = SubTubes.NeedsWater(t) ? "\n" + SubTubes.OfCell(t.Cell).Water : "";
             string wait = seconds > 0 ? Reload.Clock(seconds) : "";
-            string look = wait + round + "|" + left + picked + open + moving + damaged + suits + order?.No + order?.Firing;
+            string look = wait + water + round + "|" + left + picked + open + moving + damaged + suits + order?.No + order?.Firing;
             if (look == b.Look) return;
             b.Look = look;
 
             Brush color = round == null ? Ui.Empty : suits ? Ui.AmmoColor(Index(round)) : Ui.Gray;
-            b.Box.Background = b.Pips != null ? Ui.Card : color;
             if (b.Pips != null) Fill(b, t.Cell, round == null ? Ui.Gray : color);
             b.Box.Opacity = round != null && !suits && order == null ? 0.45f : 1f;
             // selecting changes the outline only; the strip below tells the hatch
-            b.Box.BorderBrush = damaged ? Ui.Red : picked ? Ui.Bright : order != null ? (order.Firing ? Ui.Red : Ui.Amber) : Ui.Line;
-            b.Box.BorderThickness = new Thickness(picked ? 3 : damaged || order != null ? 2 : 1);
+            b.Paint(b.Pips != null ? Ui.Card : color, damaged ? Ui.Red : picked ? Ui.Bright : order != null ? (order.Firing ? Ui.Red : Ui.Amber) : Ui.Line, picked ? (t.Cell.Tubes.Count > 4 ? 2 : 3) : damaged || order != null ? 2 : 1);
             if (t.Cell.Tubes.Count == 1) b.Text.Text = t.Cell.Label + (order != null ? "\n#" + order.No : wait != "" ? "\n" + wait : left > 1 ? "\n×" + left : "");
 
             string tip = "Cell " + t.Cell.Label + (t.Cell.Tubes.Count > 1 ? ", tube " + t.Number : "") + "\n"
                 + (round == null ? "Empty" : string.Join(", ", t.Rounds().GroupBy(r => r).Select(g => (g.Count() > 1 ? g.Count() + " × " : "") + NameOf(g.Key))))
                 + (b.Pips != null ? "\nRevolving drum: " + left + " of " + t.Cell.Depth + " left" : "")
-                + (!t.HasHatch ? "\nNo hatch" : "\nHatch " + (moving ? "moving" : open ? "open" : "closed"))
+                + (!t.HasHatch ? "\nNo hatch" : "\nHatch " + (moving ? "moving" : open ? "open" : "closed")) + water
                 + (order != null ? "\nIn queue, #" + order.No : "") + (damaged ? "\nLauncher damaged" : "") + (round != null && !suits ? "\nCannot engage this target" : "");
             if (tip != b.Tip) { b.Tip = tip; Ui.Tip(b.Box, tip); }
         }
@@ -780,7 +948,7 @@ namespace VlsCellMenu
             _queueTitle.Text = orders.Count == 0 ? "QUEUE  empty" : "QUEUE  " + orders.Count;
             _openAll.Show(orders.Count > 1);
             _fireAll.Show(orders.Count > 1);
-            _openAll.Set(null, orders.Any(o => !o.HatchesWanted && o.HasHatches), false);
+            _openAll.Set(null, orders.Any(o => !o.HatchesWanted && o.HasHatches && WhyNotOpen(o.Pending.Select(s => s.T)) == null), false);
             _fireAll.Set(null, orders.Any(o => o.CanFire), orders.Any(o => o.CanFire));
             foreach (OrderRow r in _rows) Draw(r);
         }
@@ -789,14 +957,23 @@ namespace VlsCellMenu
         {
             var r = new OrderRow { O = o, Title = Ui.Text("", 13), State = Ui.Text("", 12, Ui.Dim) };
             r.Target = new Button2("Set Target", () => ChangeTarget(o));
-            r.Hatch = new Button2("Open Hatches", () => Fire.SetHatches(o, !o.HatchesWanted));
+            r.Water = new Button2("Flood Tubes", () => Pump(CellsOf(o)));
+            r.Cover = new Button2("Open Covers", () => Covers.Switch(CoveredBy(o)));
+            r.Hatch = new Button2("Open Hatches", () => { if (HatchesHeld(o) || WhyNotOpen(o.Pending.Select(s => s.T)) == null) Fire.SetHatches(o, !HatchesHeld(o)); });
             r.Fire = new Button2("Fire", () => { if (o.Firing || o.Armed) { Volley.Decline(o); Fire.Hold(o); } else { Fire.Shoot(o); Done(o); } }, Ui.Red);
             r.Remove = new Button2("Remove", () => { Volley.Decline(o); Fire.Remove(o); });
-            r.Line = new Border { Background = Ui.Card, Margin = new Thickness(0, 2, 0, 2), Padding = new Thickness(8, 3, 4, 3), Child = Ui.Row(r.Title, r.State, r.Target.Box, r.Hatch.Box, r.Fire.Box, r.Remove.Box) };
+            r.Line = new Border { Background = Ui.Card, Margin = new Thickness(0, 2, 0, 2), Padding = new Thickness(8, 3, 4, 3), Child = Ui.Row(r.Title, r.State, r.Target.Box, r.Water.Box, r.Cover.Box, r.Hatch.Box, r.Fire.Box, r.Remove.Box) };
             Ui.OnClick(r.Line, () => Edit(_editing == o ? null : o));
             Ui.Tip(r.Title, "Click to add or remove cells");
             return r;
         }
+
+        private static List<Cell> CellsOf(Order o) { return o.Pending.Select(s => s.T.Cell).Distinct().Where(c => SubTubes.NeedsWater(c.Tubes[0])).ToList(); }
+
+        private static List<Cell> CoveredBy(Order o) { return o.Pending.Select(s => s.T.Cell).Distinct().Where(c => c.Shields.Count > 0).ToList(); }
+
+        /// <summary>Open or opening for this order. One that only waits for its tubes to be flooded has nothing to close yet.</summary>
+        internal static bool HatchesHeld(Order o) { return o.HatchesWanted && o.Pending.Any(s => s.T.HasHatch && (Hatches.IsOpen(s.T) || Hatches.IsMoving(s.T) || SubTubes.IsWet(s.T) && Covers.IsOpen(s.T))); }
 
         private void ChangeTarget(Order o)
         {
@@ -827,9 +1004,12 @@ namespace VlsCellMenu
             else if (!pending) { state = left + " launched" + (bad > 0 ? ", " + bad + " not" + Reason(o.Shots.Where(s => s.State == ShotState.Failed)) : ""); color = bad > 0 ? Ui.Amber : Ui.Green; }
             else if (o.Armed) { state = "Fires when the hatches are open"; color = Ui.Amber; }
             else if (moving) { state = "Hatches moving"; color = Ui.Amber; }
+            else if (o.Pending.Any(s => Covers.IsMoving(s.T.Cell))) { state = "Outer covers moving"; color = Ui.Amber; }
             else if (!o.HasHatches) { state = o.CanFire ? "Ready to fire" : o.Target == null ? "Waiting for a target" : ""; color = o.CanFire ? Ui.Green : Ui.Dim; }
             else if (o.HatchesOpen) { state = o.CanFire ? "Hatches open, ready to fire" : "Hatches open"; color = Ui.Green; }
             else state = "Hatches closed";
+            string dry = o.Firing ? null : o.Pending.Select(s => SubTubes.Waits(s.T)).FirstOrDefault(w => w != null);
+            if (dry != null) { state = (o.Armed ? "Fires when ready: " : "") + dry; color = Ui.Amber; }
             if (o.Note != "") state = o.Note + ". " + state;
             r.State.Text = state;
             r.State.Foreground = color;
@@ -837,7 +1017,12 @@ namespace VlsCellMenu
             r.Target.Show(!o.Firing && (o.HasRounds || o.Shots.Count == 0));
             r.Target.Set(o.Target == null ? "Set Target" : "Change Target", true, false);
             r.Hatch.Show(!o.Firing && pending);
-            r.Hatch.Set(o.HasHatches && o.HatchesWanted ? "Close Hatches" : "Open Hatches", o.HasHatches, o.HasHatches && !o.HatchesWanted);
+            Show(r.Water, o.Firing ? new List<Cell>() : CellsOf(o), "Tubes");
+            bool held = HatchesHeld(o);
+            string not = held || !pending ? null : WhyNotOpen(o.Pending.Select(s => s.T));
+            r.Hatch.Set(held ? "Close Hatches" : "Open Hatches", o.HasHatches && not == null, o.HasHatches && not == null && !held);
+            Tip(r.Hatch, ref r.HatchTip, not != null ? "Not now: " + not : held ? "Closes the hatches of this order" : "Opens the hatches of this order");
+            ShowCovers(r.Cover, o.Firing ? new List<Cell>() : CoveredBy(o), ref r.CoverTip);
             r.Fire.Show(o.HasRounds);
             r.Fire.Set(o.Firing || o.Armed ? "Hold Fire" : "Fire", o.Firing || o.Armed || o.CanFire, o.CanFire);
         }

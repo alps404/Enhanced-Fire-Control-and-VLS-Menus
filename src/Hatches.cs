@@ -23,10 +23,10 @@ namespace VlsCellMenu
         private static readonly Dictionary<WeaponContainer, ObjectCodeAnimation> BurstAtLaunch = new Dictionary<WeaponContainer, ObjectCodeAnimation>();
         internal static readonly MethodInfo ShowWeapons = AccessTools.Method(typeof(WeaponContainer), "ToggleWeaponsVisibility", new[] { typeof(bool) });
 
-        public static bool IsOpen(Tube t) { return t.HasHatch && t.C._areHatchesOpen && !t.C._playCloseAnimation; }
-        public static bool IsMoving(Tube t) { return t.HasHatch && (t.C._playOpenAnimation || t.C._playCloseAnimation); }
-        /// <summary>Nothing over the missile: the hatch is open, or there is none.</summary>
-        public static bool IsClear(Tube t) { return !t.HasHatch || IsOpen(t); }
+        public static bool IsOpen(Tube t) { return t.ByLauncher ? t.L._systemState == WeaponSystem.SystemState.SystemOpen : t.HasHatch && t.C._areHatchesOpen && !t.C._playCloseAnimation; }
+        public static bool IsMoving(Tube t) { return t.ByLauncher ? t.L._systemState == WeaponSystem.SystemState.OpeningSystem || t.L._systemState == WeaponSystem.SystemState.ClosingSystem : t.HasHatch && (t.C._playOpenAnimation || t.C._playCloseAnimation); }
+        /// <summary>Nothing over the missile: the hatch is open, or there is none. A missile tube of a submarine is also flooded.</summary>
+        public static bool IsClear(Tube t) { return (!t.HasHatch || IsOpen(t)) && SubTubes.IsWet(t) && Covers.IsOpen(t); }
         private static bool Holds(WeaponContainer c) { return Held.TryGetValue(c, out Hold h) && !h.Leaving; }
 
         // hatches to shut although nothing holds them any more: after a launch the game leaves them open
@@ -34,7 +34,38 @@ namespace VlsCellMenu
         private static readonly Dictionary<WeaponContainer, (Tube t, double due)> Shutting = new Dictionary<WeaponContainer, (Tube, double)>();
 
         /// <summary>See to it that this hatch ends up shut, unless something still wants it open.</summary>
-        public static void Shut(Tube t, double delay) { if (IsOpen(t) || IsMoving(t)) Shutting[t.C] = (t.Slots[0], GameTime.missionElapsedTime + delay); }
+        public static void Shut(Tube t, double delay)
+        {
+            if (!IsOpen(t) && !IsMoving(t)) return;
+            if (t.ByLauncher) { if (!Whole.ContainsKey(t.L)) Whole[t.L] = false; }
+            else Shutting[t.C] = (t.Slots[0], GameTime.missionElapsedTime + delay);
+        }
+
+        // ---- one hatch over a whole launcher ----
+
+        private static readonly Dictionary<WeaponSystemLauncher, bool> Whole = new Dictionary<WeaponSystemLauncher, bool>();      // true: to be kept open, false: to be shut
+        private static bool _shutting;
+
+        /// <summary>May the game shut the hatch of this launcher?</summary>
+        public static bool MayShut(WeaponSystem w) { return _shutting || Whole.Count == 0 || !(w is WeaponSystemLauncher l) || !Whole.TryGetValue(l, out bool open) || !open; }
+
+        private static void MoveWhole(HashSet<Tube> wanted)
+        {
+            foreach (WeaponSystemLauncher l in Whole.Keys.ToList()) Whole[l] = false;
+            foreach (Tube t in wanted.Where(t => t.ByLauncher))
+            {
+                Whole[t.L] = true;
+                if (t.L._systemState == WeaponSystem.SystemState.SystemClosed && !t.L.Inoperable.Value && SubTubes.IsWet(t)) t.L.openSystem();
+            }
+            foreach (WeaponSystemLauncher l in Whole.Where(w => !w.Value).Select(w => w.Key).ToList())
+            {
+                if (l._baseObject == null || l._systemState == WeaponSystem.SystemState.SystemClosed || l._systemState == WeaponSystem.SystemState.ClosingSystem) { Whole.Remove(l); continue; }
+                if (l._systemState != WeaponSystem.SystemState.SystemOpen || l._executingEngageTask || GameTime.missionElapsedTime - l._lastLaunchTime < 4) continue;
+                _shutting = true;
+                try { l.closeSystem(0); } finally { _shutting = false; }
+                Whole.Remove(l);      // once: asked again each frame it would begin anew and never move
+            }
+        }
 
         private static void ShutLeftOpen(HashSet<Tube> wanted)
         {
@@ -63,6 +94,8 @@ namespace VlsCellMenu
         public static void Tick()
         {
             HashSet<Tube> wanted = Fire.WantedOpen();
+            MoveWhole(wanted);
+            wanted.RemoveWhere(t => t.ByLauncher);
             ShutLeftOpen(wanted);
             foreach (Tube t in wanted)
             {
@@ -101,6 +134,7 @@ namespace VlsCellMenu
             }
             if (c._playOpenAnimation) { c.update(); return; }
 
+            if (!SubTubes.IsWet(h.T) || !Covers.IsOpen(h.T)) return;      // stays shut until the player has flooded the tube, and under an outer cover
             bool lidOpen = false;
             foreach (Tube n in Neighbours(h.T))
             {

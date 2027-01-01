@@ -159,6 +159,7 @@ namespace VlsCellMenu
             var body = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
             body.Children.Add(Choice("Look of the Fire Control panel", Settings.Style == Style.Console, "Standard", "Fire control console", console => Settings.Style = console ? Style.Console : Style.Standard));
             body.Children.Add(Choice("Panel sounds", Settings.Sounds, "Off", "On", on => Settings.Sounds = on));
+            body.Children.Add(Choice("Submarine tubes", Settings.ManualTubes, "Worked by the game", "Worked by hand", on => Settings.ManualTubes = on));
             body.Children.Add(Ui.Text("Changes apply at once.", 12, Ui.Dim));
             Add(body, 2);
 

@@ -30,7 +30,7 @@ namespace VlsCellMenu
     {
         public const string Guid = "runeterra.vlscellmenu";
         public const string DisplayName = "Enhanced Fire Control and VLS Menus";
-        public const string Version = "0.15.2";
+        public const string Version = "0.16.3";
 
         internal static ManualLogSource Log;
         /// <summary>Ticked in the game's Mods menu and every hook found.</summary>
@@ -70,12 +70,14 @@ namespace VlsCellMenu
                 Defense.Tick();
                 Ciws.Tick();
                 Fates.Tick();
+                SubTubes.Tick();
                 Preload.Tick();
                 Gear.Tick();
                 Ceased.Tick();
                 Rails.Tick();
                 Guns.Tick();
                 Fire.Tick();
+                Covers.Tick();
                 Hatches.Tick();
                 Tab.Tick();
             }

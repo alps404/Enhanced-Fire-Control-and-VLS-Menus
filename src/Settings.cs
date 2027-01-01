@@ -11,7 +11,8 @@ namespace VlsCellMenu
     internal static class Settings
     {
         private static ConfigEntry<Style> _style;
-        private static ConfigEntry<bool> _sounds;
+        private static ConfigEntry<bool> _sounds, _tubes;
+        private static ConfigEntry<float> _flood, _drain, _pause;
         private static ConfigFile _file;
         private static readonly ConfigEntry<float>[] Sizes = new ConfigEntry<float>[6];
 
@@ -26,6 +27,10 @@ namespace VlsCellMenu
             _style = file.Bind("Panel", "Style", Style.Standard, "Standard: like the other menus. Console: a fire control console.");
             _file = file;
             _sounds = file.Bind("Panel", "Sounds", true, "Clicks when selecting, pressing a button or turning the switch.");
+            _tubes = file.Bind("Submarines", "ManualTubes", true, "On: you load, flood and open each torpedo tube of your submarines yourself, and flood the missile tubes. Off: the game does all that at the moment of launch.");
+            _flood = file.Bind("Submarines", "FloodSeconds", 15f, "How long it takes to flood a tube.");
+            _drain = file.Bind("Submarines", "DrainSeconds", 20f, "How long it takes to drain a tube.");
+            _pause = file.Bind("Submarines", "MissileDelaySeconds", 0f, "Pause between two missiles launched from the VLS of your submarine. 0: as in the files of the launcher; where they give none, 10 for ballistic missiles and 3 for others.");
             foreach (Size s in Enum.GetValues(typeof(Size))) Sizes[(int)s] = file.Bind("Sizes", s.ToString(), 0f, "Set by dragging the bars in the panel, or with its size buttons. 0: the usual size.");
         }
 
@@ -70,6 +75,24 @@ namespace VlsCellMenu
                 Version++;
             }
         }
+
+        /// <summary>The torpedo and missile tubes of the player's submarines are worked by hand.</summary>
+        public static bool ManualTubes
+        {
+            get { return _tubes?.Value ?? false; }
+            set
+            {
+                if (_tubes == null || _tubes.Value == value) return;
+                _tubes.Value = value;
+                if (!value) SubTubes.Stop();
+                Version++;
+            }
+        }
+
+        public static float FloodTime { get { return Math.Max(0, _flood?.Value ?? 15); } }
+        /// <summary>0: as the files have it.</summary>
+        public static float MissileDelay { get { return Math.Max(0, _pause?.Value ?? 0); } }
+        public static float DrainTime { get { return Math.Max(0, _drain?.Value ?? 20); } }
 
         public static bool Sounds
         {

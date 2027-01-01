@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.16.3
+Submarines get their own fire control.
+
+**Torpedo Room**
+- Replaces the Torpedoes and Countermeasures menus on submarines. Port tubes are on the left and starboard tubes on the right, as the boat has them, with the hull and its outer doors between them. Noisemakers are on the same screen.
+- Torpedo tubes are worked by hand: load a dry tube, flood it, open the outer door, fire. Tubes are loaded, dry and shut when a mission starts.
+- The outer door stays open until you shut it. Shutting it cuts the wire of a torpedo still guided through that tube.
+- Wire Guided Torpedoes: time to impact, speed, depth, run left and seeker status of each torpedo on the wire. Speed, depth and seeker can be set for each, and its seeker can be switched on at any time. Inbound torpedoes are at the top of the contacts.
+- Boats with 533 mm and 650 mm tubes: a weapon only loads into tubes of its own size.
+
+**Missile tubes**
+- The submarine is shown from above, and its hatches are drawn in their real outline, both taken from the 3D model.
+- Missile tubes have to be flooded before their hatch opens. Hatches over several cells, such as the VPM, are flooded and opened as one.
+- Outer covers (Charlie, Oscar, Papa) open and close apart from the hatches. An order to fire opens the covers it needs; they stay open until you close them.
+- Virginia payload tubes and VPM: the hatches are shown and can be opened.
+- A pause between missiles, across all launchers of the boat. It comes from the boat's files; where they give none it is 10 s for ballistic missiles and 3 s for others. MissileDelaySeconds in the settings file overrides it.
+
+**Torpedo seeker:** choose Active, Passive, Active/Passive or Wake homing, as far as the torpedo allows, on submarines and ships.
+
+"Submarine tubes" in the mod's settings hands the loading, flooding and doors back to the game. Flooding and draining times are in the settings file.
+
 ## 0.15.2
 - Chaff launchers draw every round, so each shot empties a circle. Before, only 24 were drawn and the picture stayed full. Rounds being loaded from the magazine are amber.
 - Launchers whose mod gives them no name show a readable one, such as "Mk 36 SRBOC MK 216" instead of "eu_Mk_36_SRBOC_MK_216".

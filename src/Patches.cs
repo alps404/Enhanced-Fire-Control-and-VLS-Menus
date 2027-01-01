@@ -16,7 +16,7 @@ namespace VlsCellMenu
 
         public static void Apply(Harmony h)
         {
-            if (Malfunction == null || Hatches.ShowWeapons == null || !Defense.Found || !Ciws.Found || !Rails.Found) throw new MissingMemberException("launcher internals");
+            if (Malfunction == null || Hatches.ShowWeapons == null || !Defense.Found || !Ciws.Found || !Rails.Found || !SubTubes.Found || !Covers.Found || !Wires.Found) throw new MissingMemberException("launcher internals");
             Type l = typeof(WeaponSystemLauncher);
             Hook(h, AccessTools.Method(l, "getContainer"), nameof(ChooseCell), nameof(ChooseCellAfter));
             Hook(h, AccessTools.Method(l, "closeHatches", new[] { typeof(int), typeof(float) }), nameof(CloseHatch), null);
@@ -25,11 +25,15 @@ namespace VlsCellMenu
             Hook(h, AccessTools.Method(l, "unloadSystem"), nameof(RailsUnload), null);
             Hook(h, AccessTools.Method(l, "triggerLoadSystem"), nameof(RailsLoad), null);
             Hook(h, AccessTools.Method(typeof(WeaponSystem), "closeSystem"), nameof(RailsLower), null);
+            Hook(h, AccessTools.Method(l, "BeginFailedCleanup"), nameof(CleansUp), null);
+            Hook(h, AccessTools.Method(l, "SaveStateToFile", new[] { typeof(IniHandler), typeof(string), typeof(bool) }), null, nameof(TubesSaved));
+            Hook(h, AccessTools.Method(l, "LoadStateFromFile", new[] { typeof(IniHandler), typeof(string), typeof(bool) }), null, nameof(TubesRead));
             Hook(h, AccessTools.Method(l, "RequestPrep"), nameof(RailsPrepare), null);
             Hook(h, AccessTools.Method(l, "OnReloadTimerElapsed"), null, nameof(MountReady));
             Hook(h, AccessTools.Method(typeof(WeaponContainer), "load", new[] { typeof(Ammunition), typeof(bool) }), null, nameof(MountLoaded));
             Hook(h, AccessTools.Method(typeof(WeaponContainer), "load", new[] { typeof(Ammunition), typeof(List<GameObject>).MakeByRefType() }), null, nameof(MountLoadedByGear));
             Hook(h, AccessTools.Method(typeof(Torpedo), "TorpedoLaunchSettings"), null, nameof(TorpedoSet));
+            Hook(h, Wires.Switch, nameof(SeekerSwitched), null);
             Hook(h, AccessTools.Method(l, "TryHandOverToBearingLauncher"), nameof(HandOver), null);
             Hook(h, AccessTools.Method(typeof(WeaponSelector), "isWeaponSystemUsable",
                 new[] { typeof(WeaponSystem), typeof(Ammunition), typeof(ObjectBase), typeof(bool), typeof(bool), typeof(bool) }), null, nameof(Usable));
@@ -74,6 +78,12 @@ namespace VlsCellMenu
 
         private static bool ChooseCell(WeaponSystemLauncher __instance, ref int __result)
         {
+            if (SubTubes.Manages(__instance))
+            {
+                __result = -1;
+                try { __result = SubTubes.Choose(__instance); } catch (Exception e) { Plugin.Log.LogError(e); }
+                return false;
+            }
             Shot s = Fire.Current(__instance);
             if (s == null || s.FromStock && s.State == ShotState.Assigned) return !Served(__instance, ref __result);
             __result = -2;   // out of ammunition: the game ends the engagement
@@ -97,7 +107,7 @@ namespace VlsCellMenu
 
         private static void ChooseCellAfter(WeaponSystemLauncher __instance, ref int __result)
         {
-            if (__result < 0 || __instance._ammoForEngage == null) return;
+            if (__result < 0 || __instance._ammoForEngage == null || SubTubes.Manages(__instance)) return;
             Shot current = Fire.Current(__instance);
             if (current != null && !current.FromStock) return;
             ObjectBase unit = __instance._baseObject;
@@ -108,17 +118,19 @@ namespace VlsCellMenu
                 if (ship == null) return;
                 string ammo = __instance._ammoForEngage._ap._ammunitionFileName;
                 int n = __instance._containers.Count;
+                bool dry = false;
                 for (int k = 0; k < n; k++)
                 {
                     int i = (__result + k) % n;
                     Tube t = ship.Find(__instance._containers[i]);
                     if (t == null || (t.Mag != null && !t.C.HasReadyCell())) continue;
+                    if (!SubTubes.IsWet(t)) { dry = true; continue; }
                     Tube.Seat(t.Slots);
                     Tube free = t.Slots.Find(q => q.Count(ammo) > Fire.Reserved(q, ammo));
                     if (free != null) { free.PutFirst(); __result = i; return; }
                 }
                 // every round of this type waits for the player: hold, rather than fire one of those
-                if (current == null && !Fire.LeavesRoundsFor(__instance, ammo)) __result = -1;
+                if (dry || current == null && !Fire.LeavesRoundsFor(__instance, ammo)) __result = -1;
             }
             catch (Exception e) { Plugin.Log.LogError(e); }
         }
@@ -127,6 +139,7 @@ namespace VlsCellMenu
         {
             if (!__result || Fire.Asking || ammo?._ap == null) return;
             string name = ammo._ap._ammunitionFileName;
+            if (w is WeaponSystemLauncher l && !SubTubes.MayUse(l, name)) { __result = false; return; }
             if (!Fire.LeavesRoundsFor(w, name) || Defense.Vetoes(w, name, targetObject, ammo._ap)) __result = false;
         }
 
@@ -147,6 +160,7 @@ namespace VlsCellMenu
             Guard(() =>
             {
                 if (isSubmunition) { Fates.Dropped(__instance._parentWeapon, __instance); return; }
+                if (__instance is Torpedo fish) Settle.Fit(fish);
                 Fates.Launched(__instance, targetObject, weaponSystem);
                 Volley.Away(__instance, targetObject, weaponSystem);
             });
@@ -200,13 +214,23 @@ namespace VlsCellMenu
 
         private static bool CloseHatch(WeaponSystemLauncher __instance, int containerId)
         {
-            return Hatches.AllowClose(__instance._containers[containerId]);
+            return !SubTubes.Manages(__instance) && Hatches.AllowClose(__instance._containers[containerId]);
         }
 
         private static bool OpenHatch(WeaponSystemLauncher __instance, int containerId, ref bool __result)
         {
+            try
+            {
+                bool tube = SubTubes.Manages(__instance);
+                if (tube ? !SubTubes.IsReady(SubTubes.Of(__instance._containers[containerId])) : !SubTubes.IsWet(__instance, __instance._containers[containerId])) { __result = false; return false; }
+                if (tube) return true;
+                if (!Covers.Clear(__instance, __instance._containers[containerId])) { __result = false; return false; }
+            }
+            catch (Exception e) { Plugin.Log.LogError(e); }
             // the last step before a launch: here an arm on Semi-Automatic waits
             try { if (!Rails.MayFire(__instance)) { __result = false; return false; } } catch (Exception e) { Plugin.Log.LogError(e); }
+            // the pause between two missiles of a submarine; the hatch may open meanwhile
+            try { if ((__instance._containers[containerId]._areHatchesOpen || __instance._containers[containerId]._openAnimation == null) && Pace.Left(__instance) > 0) { __result = false; return false; } } catch (Exception e) { Plugin.Log.LogError(e); }
             Guard(() => Hatches.BeforeGameOpens(__instance._containers[containerId]));
             return true;
         }
@@ -222,18 +246,24 @@ namespace VlsCellMenu
 
         private static bool RailsLoad(WeaponSystemLauncher __instance)
         {
-            try { return Rails.MayLoad(__instance); } catch (Exception e) { Plugin.Log.LogError(e); return true; }
+            try { return !SubTubes.Manages(__instance) && Rails.MayLoad(__instance); } catch (Exception e) { Plugin.Log.LogError(e); return true; }
         }
 
         private static bool RailsPrepare(WeaponSystemLauncher __instance)
         {
-            try { return Rails.MayPrepare(__instance); } catch (Exception e) { Plugin.Log.LogError(e); return true; }
+            try { return !SubTubes.Manages(__instance) && Rails.MayPrepare(__instance); } catch (Exception e) { Plugin.Log.LogError(e); return true; }
         }
 
         private static bool RailsLower(WeaponSystem __instance)
         {
-            try { return Rails.MayLower(__instance); } catch (Exception e) { Plugin.Log.LogError(e); return true; }
+            try { return SubTubes.MayShut(__instance) && Rails.MayLower(__instance); } catch (Exception e) { Plugin.Log.LogError(e); return true; }
         }
+
+        // ---- submarines ----
+
+        private static bool CleansUp(WeaponSystemLauncher __instance) { return !SubTubes.Manages(__instance); }
+        private static void TubesSaved(WeaponSystemLauncher __instance, IniHandler ini, string sectionName, bool isCampaignStateSave) { if (!isCampaignStateSave) Guard(() => { SubTubes.Save(__instance, ini, sectionName); Covers.Save(__instance, ini, sectionName); }); }
+        private static void TubesRead(WeaponSystemLauncher __instance, IniHandler ini, string sectionName, bool isCampaignStateSave) { if (!isCampaignStateSave) Guard(() => { SubTubes.Read(__instance, ini, sectionName); Covers.Read(__instance, ini, sectionName); }); }
 
         // ---- torpedoes ----
 
@@ -241,6 +271,8 @@ namespace VlsCellMenu
         private static void MountLoaded(WeaponContainer __instance) { Guard(() => Gear.Arrange(__instance, null)); }
         private static void MountLoadedByGear(WeaponContainer __instance, List<GameObject> spawnedObjects) { Guard(() => Gear.Arrange(__instance, spawnedObjects)); }
         private static void TorpedoSet(Torpedo __instance) { Guard(() => Settle.Launched(__instance)); }
+
+        private static bool SeekerSwitched(SeekerBase __instance, bool active) { return active || !Wires.KeepsOn(__instance); }
 
         // ---- launches ----
 
@@ -253,7 +285,9 @@ namespace VlsCellMenu
         private static void LaunchAfter(WeaponSystemLauncher __instance, int containerIdx, bool __result, int __state)
         {
             Rails.Launching(null);
+            if (containerIdx >= 0 && containerIdx < __instance._containers.Count) Guard(() => SubTubes.Launched(__instance, __instance._containers[containerIdx], __result));
             if (containerIdx < 0 || containerIdx >= __instance._containers.Count || __instance._ammoForEngage == null) return;
+            if (__result) Guard(() => Pace.Launched(__instance, __instance._ammoForEngage._ap));
             Guard(() =>
             {
                 ObjectBase unit = __instance._baseObject;

@@ -41,7 +41,9 @@ namespace VlsCellMenu
                 if (DeckPanel.Has(deck, true)) _menus.Add(new Menu { Name = "Torpedoes", Make = () => new DeckPanel(deck, true) });
             }
             Decoys decoys = Decoys.Of(unit);
-            if (decoys != null) _menus.Add(new Menu { Name = "Countermeasures", Make = () => new DecoyPanel(decoys) });
+            bool room = SubTubes.Has(deck);
+            if (room) _menus.Insert(0, new Menu { Name = "Torpedo Room", Make = () => new SubPanel(deck, decoys, old?.Page<SubPanel>()) });
+            if (decoys != null && (!room || decoys.Chaff.Count + decoys.Nulka.Count > 0)) _menus.Add(new Menu { Name = "Countermeasures", Make = () => new DecoyPanel(decoys) });
 
             var head = new Grid { Margin = Ui.Console ? new Thickness(18, 10, 18, 0) : new Thickness(10, 6, 10, 0) };
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

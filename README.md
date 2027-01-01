@@ -22,9 +22,16 @@ A code mod for *Sea Power: Naval Combat in the Missile Age*. It adds a **Fire Co
 
 **Torpedoes**
 - Load another type into single tubes at any time
-- Set speed and search depth for each type
+- Set speed, search depth and seeker for each type
 - Ships that carry anti-torpedo torpedoes start with one loaded on each side
 - A list of inbound torpedoes
+
+**Submarines**
+- A Torpedo Room with every tube where the boat has it, its weapon, its water and its outer door, and the noisemakers on the same screen
+- Load, flood and open each tube yourself. The outer door stays open until you shut it, and shutting it cuts the wire of a torpedo still guided through it
+- Torpedoes on the wire with their time to impact, speed, depth and seeker, which you can change on the way
+- Missile tubes on a plan of the boat, with hatches, outer covers and flooding
+- All of this can be handed back to the game with "Submarine tubes" in the settings
 
 **Countermeasures:** chaff, Nulka and noisemakers with the same three-way switch.
 
@@ -47,7 +54,7 @@ On Semi-Automatic, weapons ask before they fire. Every menu shows how long a rel
 
 ## Installation
 
-1. Download `Enhanced-Fire-Control-and-VLS-Menus-0.15.2.zip` from the Releases page.
+1. Download `Enhanced-Fire-Control-and-VLS-Menus-0.16.3.zip` from the Releases page.
 2. Unzip it into `Sea Power\Sea Power_Data\StreamingAssets\user`, so that you have `user\VLS Cell Menu\VlsCellMenu.dll`.
 3. Tick **Enhanced Fire Control and VLS Menus** in the game's Mods menu and restart the game.
 

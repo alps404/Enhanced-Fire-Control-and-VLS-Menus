@@ -30,10 +30,9 @@ namespace VlsCellMenu
         private readonly List<Group> _groups = new List<Group>();
         private readonly List<string> _types = new List<string>();      // their place gives the colour
         private readonly Button2 _pick, _fire, _clearTarget, _clear;
-        private readonly TextBlock _targetText = Ui.Text("", 14, Ui.OnPanel), _selected = Ui.Text("", 13, Ui.OnPanel), _queueTitle = Ui.Text("ORDERS", 12, Ui.OnPanel);
+        private readonly TextBlock _targetText = Ui.Text("", 14, Ui.OnPanel), _selected = Ui.Text("", 13, Ui.OnPanel);
         private readonly ThreatList _contacts, _inbound;
-        private readonly StackPanel _queue = new StackPanel();
-        private readonly List<Row> _rows = new List<Row>();
+        private readonly OrderList _orders;
         private readonly CeaseButton _cease;
         private float _next;
 
@@ -61,8 +60,7 @@ namespace VlsCellMenu
         }
 
         internal sealed class Box { public Tube T; public Border Outline; public Action<Brush> Paint; public TextBlock Text; public string Look; }
-        internal sealed class Line { public string Ammo; public Border Root; public TextBlock Count, Range, Chosen; public Button2 Less, More, Load, Speed, Depth; }
-        private sealed class Row { public Order O; public Border Root; public TextBlock Title, State; public Button2 Hold, Remove; }
+        internal sealed class Line { public string Ammo; public Border Root; public TextBlock Count, Range, Chosen; public Button2 Less, More, Load, Speed, Depth, Seeker; }
 
         /// <param name="torpedoes">torpedo tubes, or else missile launchers without rails</param>
         public DeckPanel(Ship deck, bool torpedoes)
@@ -79,15 +77,14 @@ namespace VlsCellMenu
             if (torpedoes) _inbound = new ThreatList("INBOUND TORPEDOES", "Click to target with an anti-torpedo torpedo.", u => { PickState.Cancel(); Aimed(_target != null && _target.Unit == u ? null : new Aim(u)); });
             _cease = new CeaseButton(_unit, torpedoes ? Kind.Torpedoes : Kind.Missiles, Refresh);
             var cards = new WrapPanel();
-            foreach (Group g in Groups(deck).Where(g => Shows(g.Look, torpedoes))) { _groups.Add(g); cards.Children.Add(Make(g)); }
-            ScrollViewer queue = Frame.Scroll(_queue);
-            queue.MaxHeight = 150;
+            foreach (Group g in Groups(deck).Where(g => Shows(g.Look, torpedoes) && !g.Launchers.Any(SubTubes.Claims))) { _groups.Add(g); cards.Children.Add(Make(g)); }
+            _orders = new OrderList(_unit, Refresh);
             Grid left = Frame.Stack(
                 (Ui.Row(_pick.Box, _fire.Box, _cease.Box, _targetText, _clearTarget.Box), false),
                 (Ui.Display("LAUNCHERS", Frame.Scroll(cards)), true),
                 (Ui.Row(_selected, _clear.Box), false),
-                (_queueTitle, false),
-                (Ui.Display("", queue, false), false));
+                (_orders.Title, false),
+                (_orders.Root, false));
             _body = Frame.Columns(left, torpedoes ? Frame.Halves(_contacts.Root, _inbound.Root) : Frame.Stack((_contacts.Root, true)));
             Refresh();
         }
@@ -105,7 +102,7 @@ namespace VlsCellMenu
         // ---- the launchers ----
 
         private static bool Shows(Look look, bool torpedoes) { return look != Look.Rails && torpedoes == (look == Look.Mount || look == Look.Tubes); }
-        public static bool Has(Ship deck, bool torpedoes) { return deck.Launchers.Any(l => Shows(LookOf(l), torpedoes)); }
+        public static bool Has(Ship deck, bool torpedoes) { return deck.Launchers.Any(l => Shows(LookOf(l), torpedoes) && !SubTubes.Claims(l)); }
 
         /// <summary>Tubes built into the hull make one card for each end of the ship; anything else is a card of its own.</summary>
         internal static List<Group> Groups(Ship deck)
@@ -260,6 +257,8 @@ namespace VlsCellMenu
                 Ui.Tip(l.Depth.Box, "Depth at which it searches: shallow, above the layer, below it, or deep. Click for the next.\nAuto: the game chooses. Applies to submerged targets and shots at a position;\nagainst ships it runs at the depth the game sets");
                 settings.Add(l.Depth.Box);
             }
+            l.Seeker = Settle.SeekerButton(_unit, a, "the ship", Refresh);
+            if (l.Seeker != null) settings.Add(l.Seeker.Box);
             if (settings.Count > 0) words.Children.Add(Ui.Row(settings.ToArray()));
             FrameworkElement[] parts = { new Border { Width = 12, Height = 12, Background = Ui.AmmoColor(Index(ammo)), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center }, words, l.Less.Box, l.Chosen, l.More.Box, l.Load.Box };
             l.Chosen.Margin = new Thickness(7, 0, 7, 0);
@@ -386,7 +385,7 @@ namespace VlsCellMenu
             _cease.Draw();
             _contacts.Draw(Inbound.Contacts(_unit), u => _target != null && _target.Unit == u, _cease.Tag(u => Fire.FiredAt(u) == 0 ? "" : Fire.FiredAt(u) + " fired"));
             _inbound?.Draw(Inbound.Torpedoes(_unit), u => _target != null && _target.Unit == u, u => Fire.FiredAt(u) == 0 ? "" : Fire.FiredAt(u) + " fired");
-            DrawQueue();
+            _orders.Draw(Mine());
         }
 
         private void Draw(Group g, Dictionary<Tube, Order> orderOf)
@@ -439,6 +438,7 @@ namespace VlsCellMenu
                 if (g.Loading) l.Load.Set(null, g.Marked.Count > 0 && stored > 0, g.Marked.Count > 0);
                 if (l.Speed != null) l.Speed.Set(Settle.SpeedText(_unit, Of(l.Ammo)), true, Settle.Speed(_unit, Of(l.Ammo)) >= 0);
                 if (l.Depth != null) l.Depth.Set(Settle.DepthText(_unit, l.Ammo), true, Settle.SearchDepth(_unit, l.Ammo) != AmmunitionParameters.SearchDepth.None);
+                Settle.Show(l.Seeker, _unit, Of(l.Ammo));
                 l.Count.Text = loaded + " loaded" + (g.Magazines.Any() ? ", " + stored + " in the magazine" : "");
                 string text = "";
                 Brush color = Ui.Dim;
@@ -482,39 +482,5 @@ namespace VlsCellMenu
         // ---- the orders ----
 
         private List<Order> Mine() { return Fire.Queue.Where(o => o.Ship == _deck && o.Shots.Any(s => _groups.Any(g => g.Launchers.Contains(s.T.L)))).ToList(); }
-
-        private void DrawQueue()
-        {
-            List<Order> orders = Mine();
-            if (!orders.SequenceEqual(_rows.Select(r => r.O)))
-            {
-                _queue.Children.Clear();
-                _rows.Clear();
-                foreach (Order o in orders) { Row r = MakeRow(o); _rows.Add(r); _queue.Children.Add(r.Root); }
-            }
-            _queueTitle.Text = orders.Count == 0 ? "ORDERS  none" : "ORDERS  " + orders.Count;
-            foreach (Row r in _rows)
-            {
-                Order o = r.O;
-                r.Title.Text = "#" + o.No + "  " + Describe.Track(_unit, o.Target) + "   " + string.Join(", ", o.Shots.GroupBy(s => s.Ammo).Select(s => s.Count() + " × " + Describe.Ammo(_unit, s.Key)));
-                bool pending = o.Pending.Any();
-                int bad = o.FailedCount;
-                r.State.Text = pending ? (o.Firing || o.Armed ? "Firing " : "Held ") + o.LaunchedCount + "/" + o.Shots.Count + VlsPanel.Reason(o.Pending)
-                    : o.LaunchedCount + " launched" + (bad > 0 ? ", " + bad + " not" + VlsPanel.Reason(o.Shots.Where(s => s.State == ShotState.Failed)) : "");
-                r.State.Foreground = pending || bad > 0 ? Ui.Amber : Ui.Green;
-                r.Hold.Show(pending);
-                r.Hold.Set(o.Firing || o.Armed ? "Hold Fire" : "Fire", true, !(o.Firing || o.Armed));
-                r.Remove.Set(pending ? "Cancel" : "Remove", true, false);
-            }
-        }
-
-        private Row MakeRow(Order o)
-        {
-            var r = new Row { O = o, Title = Ui.Text("", 13), State = Ui.Text("", 12, Ui.Dim) };
-            r.Hold = new Button2("Hold Fire", () => { if (o.Firing || o.Armed) Fire.Hold(o); else Fire.ShootWhenOpen(o); Refresh(); }, Ui.Red);
-            r.Remove = new Button2("Cancel", () => { Fire.Remove(o); Refresh(); });
-            r.Root = new Border { Background = Ui.Card, Margin = new Thickness(0, 2, 0, 2), Padding = new Thickness(8, 3, 4, 3), Child = Ui.Row(r.Title, r.State, r.Hold.Box, r.Remove.Box) };
-            return r;
-        }
     }
 }
